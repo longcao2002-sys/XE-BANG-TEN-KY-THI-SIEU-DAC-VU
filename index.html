@@ -18,12 +18,12 @@ h1{font-size:20px;margin:4px 0 2px}h2{font-size:15px;margin:0 0 8px}
 .card{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:14px;margin:10px 0}
 .banner{border-radius:14px;padding:14px;margin:10px 0;font-weight:700;text-align:center;font-size:17px}
 .b-win{background:var(--yl);color:#1d1b18}.b-duel{background:var(--red);color:#fff}
-button,select,input{font:inherit;color:var(--tx)}
+button,select,input,textarea{font:inherit;color:var(--tx)}
 button{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:7px 11px;cursor:pointer}
 button:active{transform:scale(.96)}
 .pri{background:var(--red);color:#fff;border-color:var(--red);font-weight:700}
 .gr{background:var(--gr);color:#fff;border-color:var(--gr)}
-input,select{background:var(--bg);border:1px solid var(--bd);border-radius:10px;padding:8px 10px}
+input,select,textarea{background:var(--bg);border:1px solid var(--bd);border-radius:10px;padding:8px 10px}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .big{font-variant-numeric:tabular-nums;font-weight:800;font-size:64px;text-align:center;line-height:1.1;margin:6px 0}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:8px}
@@ -73,7 +73,7 @@ const pdoc=id=>({update:p=>db.ref('players/'+id).update(p),set:p=>db.ref('player
 const gdoc=()=>({set:o=>db.ref('game').set(o)});
 const norm=s=>String(s).toLowerCase().replace(/[\s\/\-.]/g,'');
 async function hashPw(id,pw){const b=new TextEncoder().encode('xbt:'+id+':'+norm(pw));const h=await crypto.subtle.digest('SHA-256',b);return Array.from(new Uint8Array(h)).map(x=>x.toString(16).padStart(2,'0')).join('')}
-let loginErr='';
+let loginErr='',showBulk=false,bulkMsg='';
 
 function save(id,patch){return pdoc(id).update(patch).catch(e=>console.error(e))}
 function adjust(p,delta,note){
@@ -145,7 +145,7 @@ function render(){
   }
   h+='</div>';
   h+= isHost?hostView():playerView();
-  const keep={};['nn','np','who','pw'].forEach(i=>{const el=document.getElementById(i);if(el)keep[i]=el.value});
+  const keep={};['nn','np','who','pw','bulk'].forEach(i=>{const el=document.getElementById(i);if(el)keep[i]=el.value});
   const ae=document.activeElement,act=ae&&ae.id,ss=ae&&ae.selectionStart;
   $('#app').innerHTML=h;
   Object.entries(keep).forEach(([i,v])=>{const el=document.getElementById(i);if(el)el.value=v});
@@ -180,6 +180,8 @@ function playerRows(host){
 function hostView(){
   return `<div class="card"><h2>Người chơi (${players.length})</h2>
    <div class="row" style="margin-bottom:8px"><input id="nn" placeholder="Tên người chơi" maxlength="30"><input id="np" placeholder="Mật khẩu (vd ngày sinh 01012000)" maxlength="30" autocomplete="off"><button class="gr" data-a="add">+ Thêm</button></div>
+   <div style="margin-bottom:8px"><button data-a="bulktoggle">${showBulk?'Đóng':'🔒 Nhập mật khẩu hàng loạt'}</button></div>
+   ${showBulk?`<div class="mu">Mỗi dòng một người, dạng: TÊN - MẬT KHẨU (người chưa có trong danh sách sẽ bị bỏ qua)</div><textarea id="bulk" rows="8" style="width:100%;margin-top:6px"></textarea><div class="row" style="margin-top:6px"><button class="pri" data-a="bulkgo">Áp dụng</button></div><div class="mu" style="white-space:pre-line;margin-top:6px">${esc(bulkMsg)}</div>`:''}
    ${playerRows(true)}</div>
    <div class="mu">Bấm "+10 xé" khi có ảnh xé bảng tên. Khi xác nhận mật thư đúng, bấm "Cấp lượt quay" để người chơi tự quay vòng quay. Bom nổ sẽ tự loại; game tự kết thúc khi còn 1 người hoặc hết 90 phút. Khi thêm người chơi, đặt mật khẩu (ví dụ ngày sinh); người chơi dùng mật khẩu đó để vào trang của mình. Gửi link trang này cho người chơi.</div>`;
 }
@@ -236,6 +238,21 @@ document.addEventListener('click',async e=>{
   else if(a==='notme'){me=null;try{localStorage.removeItem('me')}catch(e){}render()}
   else if(a==='dospin')doSpin();
   else if(!isHost)return;
+  else if(a==='bulktoggle'){showBulk=!showBulk;render()}
+  else if(a==='bulkgo'){
+    const lines=$('#bulk').value.split('\n').map(x=>x.trim()).filter(Boolean);
+    const nk=s=>s.normalize('NFC').toLowerCase().replace(/\s+/g,' ').trim();
+    const ok=[],bad=[];
+    for(const ln of lines){
+      const m=ln.match(/^(.+?)\s*[-–:\t]\s*([0-9][0-9\/.\-\s]*)$/);
+      if(!m){bad.push(ln);continue}
+      const pl=players.find(x=>nk(x.name)===nk(m[1]));
+      if(!pl){bad.push(m[1].trim());continue}
+      await save(pl.id,{pw:await hashPw(pl.id,m[2])});ok.push(pl.name);
+    }
+    bulkMsg='Đã đặt mật khẩu cho '+ok.length+' người: '+ok.join(', ')+'.'+(bad.length?'\nKhông khớp: '+bad.join(', '):'');
+    if(!bad.length)$('#bulk').value='';
+    render()}
   else if(a==='add'){const n=$('#nn').value.trim(),pv=$('#np').value;if(n){const nid='p'+Math.random().toString(36).slice(2,9);const d={name:n,base:START,ref:running()?now():null,out:false,keys:0,spins:0,last:''};if(pv.trim())d.pw=await hashPw(nid,pv);$('#nn').value='';$('#np').value='';await pdoc(nid).set(d)}}
   else if(a==='start'){
     if(!game||!game.base&&!game.over){players.forEach(q=>save(q.id,{base:START,ref:now(),out:false,keys:0,spins:0,last:''}));setGame({base:0,ref:now(),over:null,winner:null})}
