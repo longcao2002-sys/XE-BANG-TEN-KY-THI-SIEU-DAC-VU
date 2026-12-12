@@ -190,7 +190,7 @@ function playerView(){
   const mine=players.find(p=>p.id===me);
   let h='';
   if(!mine){
-    h+=`<div class="card"><h2>Đăng nhập người chơi</h2>`+(players.length?`<div class="row"><select id="who">${players.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select><input id="pw" type="password" placeholder="Mật khẩu (ngày sinh)" autocomplete="off" maxlength="30"><button class="pri" data-a="iam">Vào game</button></div><div class="mu" style="margin-top:6px;color:var(--red)">${esc(loginErr)}</div><div class="mu" style="margin-top:6px">Mật khẩu do BTC đặt cho bạn, ví dụ ngày sinh 01012000.</div>`:'<div class="mu">BTC chưa thêm người chơi nào.</div>')+'</div>';
+    h+=`<div class="card"><h2>Đăng nhập người chơi</h2>`+(players.length?`<div class="row"><select id="who">${players.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select><input id="pw" type="password" placeholder="Mật khẩu (ngày sinh)" autocomplete="off" maxlength="30"><button class="pri" data-a="iam">Vào game</button></div><div class="mu" style="margin-top:6px;color:var(--red)">${esc(loginErr)}</div><div class="mu" style="margin-top:6px">Mật khẩu là birthday của bạn MM/DD</div>`:'<div class="mu">BTC chưa thêm người chơi nào.</div>')+'</div>';
   }else{
     h+=`<div class="card"><div class="mu" style="text-align:center">${esc(mine.name)} ${mine.out?'· đã bị loại 💥':''}</div>
      <div class="big ${mine.out?'out':''}" data-t="${mine.id}">${fmt(rem(mine))}</div>
