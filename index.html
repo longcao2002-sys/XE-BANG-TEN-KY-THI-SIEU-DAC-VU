@@ -172,8 +172,8 @@ function playerRows(host){
   const seeAll=host||!!(players.find(x=>x.id===me)||{}).intel;
   const list=[...players].sort((a,b)=>a.name.localeCompare(b.name,'vi'));
   if(!list.length)return '<div class="mu">Chưa có người chơi nào.</div>';
-  return '<div class="grid">'+list.map(p=>{const see=seeAll||p.id===me;return `<div class="p"><div><b class="${p.out?'out':''}">${esc(p.name)}</b> ${p.out?'<span class="tag">OUT ‼️</span>':''}${p.intel&&see?' <span class="tag">🕵️ tình báo</span>':''}
-   ${see?`<div class="mu">${[p.spins>0?'🎡 '+p.spins+' lượt quay':'',p.last?esc(p.last):''].filter(Boolean).join(' · ')}</div>${itemChips(p)}`:''}</div>
+  return '<div class="grid">'+list.map(p=>{const see=seeAll||p.id===me,full=host||p.id===me;return `<div class="p"><div><b class="${p.out?'out':''}">${esc(p.name)}</b> ${p.out?'<span class="tag">OUT ‼️</span>':''}${p.intel&&full?' <span class="tag">🕵️ tình báo</span>':''}
+   ${see?`${full?`<div class="mu">${[p.spins>0?'🎡 '+p.spins+' lượt quay':'',p.last?esc(p.last):''].filter(Boolean).join(' · ')}</div>`:''}${itemChips(p)}`:''}</div>
    ${see?`<div class="t ${p.out?'out':''}" data-t="${p.id}">${fmt(rem(p))}</div>`:'<div class="t mu">🔒</div>'}
    ${host?`<div class="acts" style="width:100%">
     <button data-a="adj" data-id="${p.id}" data-d="10">+10 xé</button>
