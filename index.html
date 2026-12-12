@@ -119,16 +119,14 @@ async function init(){
 }
 
 const vib=pat=>{try{navigator.vibrate&&navigator.vibrate(pat)}catch(e){}};
-let lastBuzz=0,wasLow=false;
-// Rung cảnh báo cho người chơi còn dưới 5 phút: rung dài lúc vừa xuống dưới 5 phút, sau đó rung nhẹ mỗi 30 giây, mỗi 10 giây khi dưới 1 phút
+let wasLow=false;
+// Rung một lần (rung, nghỉ, rung) lúc người chơi vừa xuống dưới 5 phút
 function buzzCheck(){
   const mine=players.find(x=>x.id===me);
   if(isHost||!mine||mine.out||!running()||game.over||game.duel){wasLow=false;return}
   const r=rem(mine);
   if(r<=0||r>=5*MIN){wasLow=false;return}
-  const t=Date.now(),gap=r<MIN?10000:30000;
-  if(!wasLow){wasLow=true;lastBuzz=t;vib([600,200,600]);return}
-  if(t-lastBuzz>=gap){lastBuzz=t;vib([300,150,300])}
+  if(!wasLow){wasLow=true;vib([600,200,600])}
 }
 function tick(){
   document.querySelectorAll('[data-t]').forEach(el=>{
