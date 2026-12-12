@@ -60,7 +60,7 @@ const itemRem=()=>Math.max(0,ITEM_MS-gel());
 const WHEEL=[0,5,10,-10,0,5,10,-10]; // 8 ô, đổi giá trị tại đây nếu muốn (vd -5)
 const SEG=360/WHEEL.length;
 // Xác suất thật của từng kết quả (%), tổng = 100. Giao diện vẫn chia 8 ô bằng nhau.
-const ODDS={'10':20,'5':30,'0':30,'-10':20};
+const ODDS={'10':26,'5':26,'0':22,'-10':26};
 function pickSpin(){
   let r=Math.random()*100,v=null;
   for(const k of Object.keys(ODDS)){r-=ODDS[k];if(r<0){v=+k;break}}
