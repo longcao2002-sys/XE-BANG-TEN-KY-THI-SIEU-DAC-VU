@@ -18,6 +18,9 @@ h1{font-size:20px;margin:4px 0 2px}h2{font-size:15px;margin:0 0 8px}
 .card{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:14px;margin:10px 0}
 .banner{border-radius:14px;padding:14px;margin:10px 0;font-weight:700;text-align:center;font-size:17px}
 .b-win{background:var(--yl);color:#1d1b18}.b-duel{background:var(--red);color:#fff}
+@keyframes pulse{0%,100%{transform:scale(1)}50%{transform:scale(1.02)}}
+.pulse{animation:pulse 1.2s ease-in-out infinite;font-size:20px;line-height:1.5}
+@media (prefers-reduced-motion:reduce){.pulse{animation:none}}
 button,select,input,textarea{font:inherit;color:var(--tx)}
 button{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:7px 11px;cursor:pointer}
 button:active{transform:scale(.96)}
@@ -86,6 +89,7 @@ const pdoc=id=>({update:p=>db.ref('players/'+id).update(p),set:p=>db.ref('player
 const gdoc=()=>({set:o=>db.ref('game').set(o)});
 const norm=s=>String(s).toLowerCase().replace(/[\s\/\-.]/g,'');
 async function hashPw(id,pw){const b=new TextEncoder().encode('xbt:'+id+':'+norm(pw));const h=await crypto.subtle.digest('SHA-256',b);return Array.from(new Uint8Array(h)).map(x=>x.toString(16).padStart(2,'0')).join('')}
+let gameSeen=false,duelBusy=false;
 let loginErr='',showBulk=false,bulkMsg='';
 
 function save(id,patch){return pdoc(id).update(patch).catch(e=>console.error(e))}
@@ -107,7 +111,10 @@ async function init(){
   try{firebase.initializeApp(FIREBASE_CONFIG);db=firebase.database()}catch(e){$('#app').innerHTML='<div class="card">Không kết nối được dữ liệu.</div>';return}
   db.ref('.info/serverTimeOffset').on('value',s=>{offset=s.val()||0});
   db.ref('players').on('value',s=>{const v=s.val()||{};players=Object.entries(v).map(([id,d])=>({id,...d}));render()},e=>console.error(e));
-  db.ref('game').on('value',s=>{game=s.val();render()},e=>console.error(e));
+  db.ref('game').on('value',s=>{
+    const prev=game;game=s.val();
+    if(gameSeen&&!(prev&&prev.duel)&&game&&game.duel&&me&&alive().some(p=>p.id===me)){try{navigator.vibrate&&navigator.vibrate([400,200,400,200,600])}catch(e){}}
+    gameSeen=true;render()},e=>console.error(e));
   setInterval(tick,500);
 }
 
@@ -118,10 +125,19 @@ function tick(){
   });
   document.querySelectorAll('[data-it]').forEach(el=>{const r=itemRem();el.textContent=r>0?fmt(r):'hết hạn'});
   const g=$('#gt');if(g)g.textContent=fmt(Math.max(0,TOTAL-gel()));
-  if(!isHost||!running())return;
+  if(!isHost)return;
+  if(game&&game.duel&&!game.over){if(players.length>1&&alive().length<=1)endGame('last');return}
+  if(!running())return;
   for(const p of alive()){if(rem(p)<=0&&!p.busy){p.busy=1;save(p.id,{out:true,base:0,ref:null,last:'Bom nổ 💥'})}}
   if(gel()>=TOTAL){endGame('time')}
   else if(players.length>1&&alive().length<=1){endGame('last')}
+  else if(players.length>2&&alive().length===2){startDuel()}
+}
+function startDuel(){
+  if(duelBusy||(game&&game.duel))return;
+  duelBusy=true;
+  players.forEach(p=>{if(p.ref)save(p.id,{base:rem(p),ref:null})});
+  setGame({base:gel(),ref:null,duel:true});
 }
 function endGame(why,winner){
   if(game&&game.over)return;
@@ -132,28 +148,34 @@ function endGame(why,winner){
   if(why==='last'){w=alive()[0]?.id}
   setGame({base:Math.min(TOTAL,gel()),ref:null,over:why,winner:w||null});
 }
-const hideTimes=()=>game&&!game.over&&running()&&alive().length===2;
+const hideTimes=()=>!!(game&&game.duel&&!game.over);
 
 function banner(){
   let h='';
   if(game&&game.over){
     const w=players.find(p=>p.id===game.winner);
-    const why={keys:'tìm đủ 3 mảnh chìa khoá 🔑',last:'là người trụ lại cuối cùng',time:'có nhiều thời gian nhất sau 90 phút'}[game.over];
+    const why={keys:'tìm đủ 3 mảnh chìa khoá 🔑',last:'là người trụ lại cuối cùng',time:'có nhiều thời gian nhất sau 90 phút',duel:'thắng trận đối kháng 1:1'}[game.over];
     h+=`<div class="banner b-win">🏆 ${w?esc(w.name):'—'} chiến thắng! (${why})</div>`;
-  }else if(game&&running()&&alive().length===2){
-    h+=`<div class="banner b-duel">⚔️ CHỈ CÒN 2 NGƯỜI: ĐỐI KHÁNG 1:1 – thời gian không còn quan trọng!</div>`;
+  }else if(game&&game.duel){
+    const al=alive();
+    if(isHost||al.some(p=>p.id===me)){
+      h+=`<div class="banner b-duel pulse">⚔️ HAI ĐẶC VỤ DI CHUYỂN VỀ ĐIỂM TẬP KẾT !!!<br>XÉ BẢNG TÊN CHÍNH THỨC CHUYỂN SANG HÌNH THỨC ĐỐI KHÁNG 1:1</div>`;
+    }
+    if(isHost){
+      h+=`<div class="card"><div class="mu" style="margin-bottom:6px">Đồng hồ đã dừng. Sau trận đối kháng, bấm tên người thắng để kết thúc game:</div><div class="row">${al.map(p=>`<button class="pri" data-a="duelwin" data-id="${p.id}">🏆 ${esc(p.name)} thắng</button>`).join('')}</div></div>`;
+    }
   }
   return h;
 }
 
 function render(){
   if(!db)return;
-  const st=!game?'Chưa bắt đầu':game.over?'Đã kết thúc':running()?'ĐANG CHẠY':'Tạm dừng';
+  const st=!game?'Chưa bắt đầu':game.over?'Đã kết thúc':game.duel&&(isHost||alive().some(p=>p.id===me))?'ĐỐI KHÁNG 1:1':running()?'ĐANG CHẠY':'Tạm dừng';
   let h=banner();
   h+=`<div class="card"><div class="row" style="justify-content:space-between"><div><b>Trạng thái:</b> ${st}</div><div class="mu">Đồng hồ game còn lại: <b id="gt">${fmt(Math.max(0,TOTAL-gel()))}</b> / 90:00</div></div>`;
   if(isHost){
     h+=`<div class="row" style="margin-top:10px">
-    ${running()?'<button data-a="pause">⏸ Tạm dừng</button>':'<button class="pri" data-a="start">▶ '+(game&&!game.over&&game.base?'Tiếp tục':'Bắt đầu game')+'</button>'}
+    ${game&&game.duel&&!game.over?'':running()?'<button data-a="pause">⏸ Tạm dừng</button>':'<button class="pri" data-a="start">▶ '+(game&&!game.over&&game.base?'Tiếp tục':'Bắt đầu game')+'</button>'}
     <button data-a="reset">${confirmReset?'Bấm lại để xoá tất cả':'↺ Reset game'}</button></div>`;
   }
   h+='</div>';
@@ -267,7 +289,7 @@ document.addEventListener('click',async e=>{
     render()}
   else if(a==='add'){const n=$('#nn').value.trim(),pv=$('#np').value;if(n){const nid='p'+Math.random().toString(36).slice(2,9);const d={name:n,base:START,ref:running()?now():null,out:false,keys:0,spins:0,last:''};if(pv.trim())d.pw=await hashPw(nid,pv);$('#nn').value='';$('#np').value='';await pdoc(nid).set(d)}}
   else if(a==='start'){
-    if(!game||!game.base&&!game.over){players.forEach(q=>save(q.id,{base:START,ref:now(),out:false,keys:0,spins:0,last:''}));setGame({base:0,ref:now(),over:null,winner:null})}
+    if(!game||!game.base&&!game.over){players.forEach(q=>save(q.id,{base:START,ref:now(),out:false,keys:0,spins:0,last:''}));duelBusy=false;setGame({base:0,ref:now(),over:null,winner:null,duel:null})}
     else{players.forEach(q=>{if(!q.out)save(q.id,{base:rem(q),ref:now()})});setGame({ref:now()})}
   }
   else if(a==='pause'){players.forEach(q=>{if(q.ref)save(q.id,{base:rem(q),ref:null})});setGame({base:gel(),ref:null})}
@@ -275,12 +297,14 @@ document.addEventListener('click',async e=>{
     if(!confirmReset){confirmReset=true;render();return}
     confirmReset=false;
     for(const q of players)await pdoc(q.id).set({name:q.name,base:START,ref:null,out:false,keys:0,spins:0,last:'',items:q.items||[],intel:!!q.intel,pw:q.pw||null});
+    duelBusy=false;
     await gdoc().set({base:0,ref:null,over:null,winner:null});
   }
   else if(a==='adj'&&p){adjust(p,+b.dataset.d,b.dataset.d>0?'BTC cộng':'BTC trừ')}
   else if(a==='spin'&&p){save(id,{spins:(p.spins||0)+1,last:'Được cấp lượt quay 🎡'})}
   else if(a==='item'&&p){const k=b.dataset.k,it=p.items||[];save(id,{items:it.includes(k)?it.filter(x=>x!==k):[...it,k]})}
   else if(a==='intel'&&p){save(id,{intel:!p.intel,last:p.intel?'Hết Tình báo nội bộ':'Nhận Tình báo nội bộ 🕵️'})}
+  else if(a==='duelwin'&&p){endGame('duel',id)}
   else if(a==='out'&&p){save(id,{out:true,base:0,ref:null,last:'BTC loại'})}
   else if(a==='del'&&p){pdoc(id).delete()}
 });
