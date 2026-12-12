@@ -32,8 +32,8 @@ input,select,textarea{background:var(--bg);border:1px solid var(--bd);border-rad
 .low{color:var(--red)}.out{opacity:.45;text-decoration:line-through}
 .acts{display:flex;gap:4px;flex-wrap:wrap;justify-content:center}.acts button{padding:4px 7px;font-size:12px}
 .wheelbox{position:relative;width:220px;height:220px;margin:12px auto}
-.wheel{width:100%;height:100%;border-radius:50%;border:4px solid var(--tx);background:conic-gradient(#e8a800 0 90deg,#d62b2b 90deg 180deg,#1f9d55 180deg 270deg,#3b6fd6 270deg 360deg);transition:transform 4s cubic-bezier(.1,.7,.1,1);position:relative}
-.wheel span{position:absolute;left:50%;top:50%;font-weight:800;color:#fff;font-size:20px;transform-origin:0 0}
+.wheel{width:100%;height:100%;border-radius:50%;border:4px solid var(--tx);overflow:hidden;transition:transform 4s cubic-bezier(.1,.7,.1,1);position:relative}
+.wheel span{position:absolute;left:50%;top:50%;font-weight:800;color:#fff;font-size:17px;transform-origin:0 0;text-shadow:0 1px 3px rgba(0,0,0,.7)}
 .pin{position:absolute;top:-12px;left:50%;transform:translateX(-50%);font-size:26px}
 .tag{font-size:12px;padding:2px 8px;border-radius:99px;background:var(--bd)}
 .item{background:var(--yl);color:#1d1b18;display:inline-block;margin:4px 4px 0 0}
@@ -57,7 +57,10 @@ const HOST_PIN="1234"; // mã PIN của BTC, hãy đổi
 const MIN=60000, TOTAL=90*MIN, START=30*MIN, ITEM_MS=15*MIN;
 const ITEMS={cloak:{n:'🫥 Áo khoác tàng hình'},giant:{n:'🔲 Bảng tên khổng lồ'},gloves:{n:'🧤 Găng tay mèo'}};
 const itemRem=()=>Math.max(0,ITEM_MS-gel());
-const WHEEL=[0,5,10,-10]; // đổi tại đây nếu muốn (vd -5)
+const WHEEL=[0,5,10,-10,0,5,10,-10]; // 8 ô, đổi giá trị tại đây nếu muốn (vd -5)
+const SEG=360/WHEEL.length;
+const wheelColor=v=>v>=10?'#e8a800':v>0?'#1f9d55':v===0?'#6b7280':'#d62b2b';
+const wheelBg=()=>'conic-gradient('+WHEEL.map((v,i)=>wheelColor(v)+' '+(i*SEG)+'deg '+((i+1)*SEG)+'deg').join(',')+')';
 let db=null,user=null,isHost=false,players=[],game=null,me=null,spinning=false,confirmReset=false;
 try{me=localStorage.getItem('me')}catch(e){}
 const $=s=>document.querySelector(s);
@@ -201,7 +204,7 @@ function playerView(){
      ${mine.spins>0&&!mine.out?`<button class="pri" data-a="dospin">🎡 Quay vòng quay (${mine.spins})</button>`:''}
      <button data-a="notme">Đăng xuất</button></div>
      <div class="wheelbox" ${mine.spins>0||spinning?'':'style="display:none"'} id="wb"><div class="pin">🔻</div>
-     <div class="wheel" id="wh">${WHEEL.map((v,i)=>`<span style="transform:rotate(${i*90+45-90}deg) translate(40px,-10px)">${v>0?'+':''}${v}</span>`).join('')}</div></div></div>`;
+     <div class="wheel" id="wh" style="background:${wheelBg()}">${WHEEL.map((v,i)=>`<span style="transform:rotate(${i*SEG+SEG/2-90}deg) translate(42px,-9px)">${v>0?'+':''}${v}</span>`).join('')}</div></div></div>`;
   }
   h+=`<div class="card"><h2>Bảng xếp hạng</h2>${playerRows(false)}</div>`;
   return h;
@@ -211,7 +214,7 @@ async function doSpin(){
   const p=players.find(x=>x.id===me);if(!p||spinning||!(p.spins>0))return;
   spinning=true;
   const i=Math.floor(Math.random()*WHEEL.length),v=WHEEL[i];
-  const wh=$('#wh');if(wh){wh.style.transform=`rotate(${360*5+(360-(i*90+45))}deg)`}
+  const wh=$('#wh');if(wh){wh.style.transform=`rotate(${360*5+(360-(i*SEG+SEG/2))}deg)`}
   await new Promise(r=>setTimeout(r,4200));
   const cur=rem(p);
   const nb=Math.max(0,cur+v*MIN);
