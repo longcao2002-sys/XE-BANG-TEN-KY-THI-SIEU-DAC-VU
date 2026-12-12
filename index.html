@@ -59,6 +59,15 @@ const ITEMS={cloak:{n:'🫥 Áo khoác tàng hình'},giant:{n:'🔲 Bảng tên 
 const itemRem=()=>Math.max(0,ITEM_MS-gel());
 const WHEEL=[0,5,10,-10,0,5,10,-10]; // 8 ô, đổi giá trị tại đây nếu muốn (vd -5)
 const SEG=360/WHEEL.length;
+// Xác suất thật của từng kết quả (%), tổng = 100. Giao diện vẫn chia 8 ô bằng nhau.
+const ODDS={'10':15,'5':35,'0':35,'-10':15};
+function pickSpin(){
+  let r=Math.random()*100,v=null;
+  for(const k of Object.keys(ODDS)){r-=ODDS[k];if(r<0){v=+k;break}}
+  if(v===null)v=+Object.keys(ODDS).pop();
+  const idx=WHEEL.map((x,i)=>x===v?i:-1).filter(i=>i>=0);
+  return idx[Math.floor(Math.random()*idx.length)];
+}
 const wheelColor=v=>v>=10?'#e8a800':v>0?'#1f9d55':v===0?'#6b7280':'#d62b2b';
 const wheelBg=()=>'conic-gradient('+WHEEL.map((v,i)=>wheelColor(v)+' '+(i*SEG)+'deg '+((i+1)*SEG)+'deg').join(',')+')';
 let db=null,user=null,isHost=false,players=[],game=null,me=null,spinning=false,confirmReset=false;
@@ -213,7 +222,7 @@ function playerView(){
 async function doSpin(){
   const p=players.find(x=>x.id===me);if(!p||spinning||!(p.spins>0))return;
   spinning=true;
-  const i=Math.floor(Math.random()*WHEEL.length),v=WHEEL[i];
+  const i=pickSpin(),v=WHEEL[i];
   const wh=$('#wh');if(wh){wh.style.transform=`rotate(${360*5+(360-(i*SEG+SEG/2))}deg)`}
   await new Promise(r=>setTimeout(r,4200));
   const cur=rem(p);
