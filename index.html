@@ -57,6 +57,7 @@ const FIREBASE_CONFIG={
 };
 const HOST_PIN="1234"; // mã PIN của BTC, hãy đổi
 // ====================================================
+const BUILD="20261212025500";
 const MIN=60000, TOTAL=90*MIN, START=30*MIN, ITEM_MS=15*MIN;
 const ITEMS={cloak:{n:'🫥 Áo khoác tàng hình'},giant:{n:'🔲 Bảng tên khổng lồ'},gloves:{n:'🧤 Găng tay mèo'}};
 const itemRem=()=>Math.max(0,ITEM_MS-gel());
@@ -116,6 +117,17 @@ async function init(){
     if(gameSeen&&!(prev&&prev.duel)&&game&&game.duel&&me&&alive().some(p=>p.id===me)){try{navigator.vibrate&&navigator.vibrate([400,200,400,200,600])}catch(e){}}
     gameSeen=true;render()},e=>console.error(e));
   setInterval(tick,500);
+  setInterval(checkUpdate,60000);
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkUpdate()});
+}
+// Tự tải lại khi có bản mới, để điện thoại người chơi luôn chạy bản mới nhất
+async function checkUpdate(){
+  if(spinning)return;
+  try{
+    const r=await fetch(location.pathname+'?_='+Date.now(),{cache:'no-store'});
+    const m=(await r.text()).match(/const BUILD="20261212025500"]+)"/);
+    if(m&&m[1]!==BUILD)location.replace(location.pathname+'?v='+m[1]);
+  }catch(e){}
 }
 
 const vib=pat=>{try{navigator.vibrate&&navigator.vibrate(pat)}catch(e){}};
