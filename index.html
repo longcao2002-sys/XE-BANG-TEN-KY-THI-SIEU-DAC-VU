@@ -89,9 +89,9 @@ let loginErr='',showBulk=false,bulkMsg='';
 
 function save(id,patch){return pdoc(id).update(patch).catch(e=>console.error(e))}
 function adjust(p,delta,note){
-  const cur=rem(p);let nb=Math.max(0,cur+delta*MIN);
-  const patch={base:nb,ref:running()?now():null,last:note+' ('+(delta>0?'+':'')+delta+')'};
-  if(nb<=0){patch.out=true}
+  const raw=rem(p)+delta*MIN;
+  const lastTxt=note+' ('+(delta>0?'+':'')+delta+')';
+  const patch=raw<=0?{base:0,ref:null,out:true,last:lastTxt}:{base:raw,ref:running()?now():null,last:lastTxt};
   return save(p.id,patch);
 }
 function setGame(patch){return gdoc().set({...(game||{}),...patch}).catch(e=>console.error(e))}
@@ -170,9 +170,9 @@ function itemChips(p){
 }
 function playerRows(host){
   const seeAll=host||!!(players.find(x=>x.id===me)||{}).intel;
-  const list=[...players].sort((a,b)=>(a.out-b.out)||(seeAll?rem(b)-rem(a):a.name.localeCompare(b.name)));
+  const list=[...players].sort((a,b)=>a.name.localeCompare(b.name,'vi'));
   if(!list.length)return '<div class="mu">Chưa có người chơi nào.</div>';
-  return '<div class="grid">'+list.map(p=>{const see=seeAll||p.id===me;return `<div class="p"><div><b class="${p.out?'out':''}">${esc(p.name)}</b> ${p.out?'<span class="tag">bị loại</span>':''}${p.intel&&see?' <span class="tag">🕵️ tình báo</span>':''}
+  return '<div class="grid">'+list.map(p=>{const see=seeAll||p.id===me;return `<div class="p"><div><b class="${p.out?'out':''}">${esc(p.name)}</b> ${p.out?'<span class="tag">OUT ‼️</span>':''}${p.intel&&see?' <span class="tag">🕵️ tình báo</span>':''}
    ${see?`<div class="mu">${[p.spins>0?'🎡 '+p.spins+' lượt quay':'',p.last?esc(p.last):''].filter(Boolean).join(' · ')}</div>${itemChips(p)}`:''}</div>
    ${see?`<div class="t ${p.out?'out':''}" data-t="${p.id}">${fmt(rem(p))}</div>`:'<div class="t mu">🔒</div>'}
    ${host?`<div class="acts" style="width:100%">
@@ -184,9 +184,9 @@ function playerRows(host){
     <button data-a="spin" data-id="${p.id}">🎡 Cấp lượt quay</button>
     
     
-    <button data-a="out" data-id="${p.id}">${p.out?'Hồi sinh':'Loại'}</button>
+    ${p.out?'':`<button data-a="out" data-id="${p.id}">Loại</button>`}
     <button data-a="del" data-id="${p.id}">🗑</button></div>
-    <div class="acts" style="width:100%">${Object.keys(ITEMS).map(k=>`<button data-a="item" data-k="${k}" data-id="${p.id}">${(p.items||[]).includes(k)?'✔ ':''}${ITEMS[k].n}</button>`).join('')}<button data-a="intel" data-id="${p.id}">${p.intel?'✔ ':''}🕵️ Tình báo nội bộ</button><button data-a="setpw" data-id="${p.id}">${p.pw?'✔ ':''}🔒 Mật khẩu</button></div>`:''}</div>`}).join('')+'</div>';
+    <div class="acts" style="width:100%">${Object.keys(ITEMS).map(k=>`<button data-a="item" data-k="${k}" data-id="${p.id}">${(p.items||[]).includes(k)?'✔ ':''}${ITEMS[k].n}</button>`).join('')}<button data-a="intel" data-id="${p.id}">${p.intel?'✔ ':''}🕵️ Tình báo nội bộ</button></div>`:''}</div>`}).join('')+'</div>';
 }
 
 function hostView(){
@@ -204,7 +204,7 @@ function playerView(){
   if(!mine){
     h+=`<div class="card"><h2>Đăng nhập người chơi</h2>`+(players.length?`<div class="row"><select id="who">${players.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select><input id="pw" type="password" placeholder="Mật khẩu (ngày sinh)" autocomplete="off" maxlength="30"><button class="pri" data-a="iam">Vào game</button></div><div class="mu" style="margin-top:6px;color:var(--red)">${esc(loginErr)}</div><div class="mu" style="margin-top:6px">Mật khẩu là birthday của bạn MM/DD</div>`:'<div class="mu">BTC chưa thêm người chơi nào.</div>')+'</div>';
   }else{
-    h+=`<div class="card"><div class="mu" style="text-align:center">${esc(mine.name)} ${mine.out?'· đã bị loại 💥':''}</div>
+    h+=`<div class="card"><div class="mu" style="text-align:center">${esc(mine.name)} ${mine.out?'· OUT ‼️':''}</div>
      <div class="big ${mine.out?'out':''}" data-t="${mine.id}">${fmt(rem(mine))}</div>
      <div class="mu" style="text-align:center">${mine.last?esc(mine.last):''}</div>
      <div style="text-align:center;margin-top:6px">${itemChips(mine)}</div>
@@ -225,13 +225,12 @@ async function doSpin(){
   const i=pickSpin(),v=WHEEL[i];
   const wh=$('#wh');if(wh){wh.style.transform=`rotate(${360*5+(360-(i*SEG+SEG/2))}deg)`}
   await new Promise(r=>setTimeout(r,4200));
-  const cur=rem(p);
-  const nb=Math.max(0,cur+v*MIN);
-  const patch={spins:(p.spins||1)-1,base:nb,ref:running()?now():null,last:'Vòng quay '+(v>0?'+':'')+v+' phút'};
-  if(nb<=0)patch.out=true;
+  const q=players.find(x=>x.id===me)||p;
+  const raw=rem(q)+v*MIN,gone=raw<=0;
+  const patch={spins:Math.max(0,(q.spins||1)-1),...(gone?{base:0,ref:null,out:true,last:'Vòng quay '+v+' phút'}:{base:raw,ref:running()?now():null,last:'Vòng quay '+(v>0?'+':'')+v+' phút'})};
   await save(p.id,patch);
   spinning=false;
-  alert_(`Kết quả: ${v>0?'+':''}${v} phút`);
+  alert_(`Kết quả: ${v>0?'+':''}${v} phút`+(gone?' — OUT ‼️':''));
 }
 function alert_(t){const d=document.createElement('div');d.className='banner b-win';d.textContent=t;$('#app').prepend(d);setTimeout(()=>d.remove(),4000)}
 
@@ -281,8 +280,7 @@ document.addEventListener('click',async e=>{
   else if(a==='spin'&&p){save(id,{spins:(p.spins||0)+1,last:'Được cấp lượt quay 🎡'})}
   else if(a==='item'&&p){const k=b.dataset.k,it=p.items||[];save(id,{items:it.includes(k)?it.filter(x=>x!==k):[...it,k]})}
   else if(a==='intel'&&p){save(id,{intel:!p.intel,last:p.intel?'Hết Tình báo nội bộ':'Nhận Tình báo nội bộ 🕵️'})}
-  else if(a==='setpw'&&p){const v=window.prompt('Đặt mật khẩu cho '+p.name+' (ví dụ ngày sinh 01012000)');if(v&&v.trim()){save(id,{pw:await hashPw(id,v)})}}
-  else if(a==='out'&&p){save(id,p.out?{out:false,base:START/3,ref:running()?now():null,last:'Hồi sinh'}:{out:true,base:0,ref:null,last:'Bị loại'})}
+  else if(a==='out'&&p){save(id,{out:true,base:0,ref:null,last:'BTC loại'})}
   else if(a==='del'&&p){pdoc(id).delete()}
 });
 init();
