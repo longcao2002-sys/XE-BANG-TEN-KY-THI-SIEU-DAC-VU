@@ -59,15 +59,17 @@ const FIREBASE_CONFIG={
   projectId:"running-soi-ss3",
   appId:"1:1072870628839:web:c8768e41bdf2b5049fb142"
 };
-const HOST_PIN="1234"; // mã PIN của BTC, hãy đổi
+const HOST_PIN="00"; // mã PIN của BTC, hãy đổi
 // ======================
-const BUILD="20261214072500";
-const MIN=60000, TOTAL=90*MIN;
+const BUILD="20261214233000";
+const MIN=60000, TOTAL=90*MIN;   // tổng thời gian chơi
 // ---- LUẬT CHƠI (đổi số ở đây) ----
 const GROUPS=[10,20,30,40,50,60];   // các nhóm thời gian khởi đầu (phút) trước khi đeo lục lạc
-const REDEEM_BONUS=10;              // 🔔 xé 🔔: người xé nhận giờ = hạng nhất + 10 phút
-const REDEEM_PENALTY=10;            // ... và mọi người bình thường bị trừ 10 phút
-const NORMAL_RIP_BONUS=0;           // người bình thường xé 🔔 được cộng thêm bao nhiêu phút (0 = không cộng)
+// Mỗi lần xé: mọi người bình thường khác bị trừ REDEEM_PENALTY phút TRƯỚC,
+// rồi người xé lên hạng nhất: giờ = hạng nhất (sau khi trừ) + REDEEM_BONUS phút (nếu đang có nhiều hơn thì giữ nguyên)
+const REDEEM_BONUS=10;
+const REDEEM_PENALTY=10;
+const MIN_BELLS=1;                  // luôn có ít nhất bao nhiêu người đeo 🔔 (tính từ lúc nhóm đầu tiên hết giờ)
 // ---- CHỢ: mỗi món chỉ có 1, mỗi người chỉ mua 1 lần ----
 // who: 'any' = ai cũng mua được, 'normal' = chỉ người bình thường, 'bell' = chỉ người đeo lục lạc
 // dur: số phút hiệu lực (món có thời hạn)
@@ -93,6 +95,7 @@ const fmt=ms=>{const s=Math.ceil(ms/1000),m=Math.floor(s/60);return String(m).pa
 const alive=()=>players.filter(p=>!p.out);
 const running=()=>!!(game&&game.ref);
 const final=()=>!!(game&&game.duel&&!game.over); // giai đoạn đối kháng: lục lạc không còn quan trọng
+const bt=()=>Math.min(gel(),TOTAL); // giờ game hiện tại, dùng để ghi lúc bắt đầu đeo chuông
 const startMs=p=>(p.start||GROUPS[0])*MIN;
 const pdoc=id=>({update:p=>db.ref('players/'+id).update(p),set:p=>db.ref('players/'+id).set(p),delete:()=>db.ref('players/'+id).remove()});
 const gdoc=()=>({set:o=>db.ref('game').set(o)});
@@ -100,6 +103,37 @@ const norm=s=>String(s).toLowerCase().replace(/[\s\/\-.]/g,'');
 async function hashPw(id,pw){const b=new TextEncoder().encode('xbt:'+id+':'+norm(pw));const h=await crypto.subtle.digest('SHA-256',b);return Array.from(new Uint8Array(h)).map(x=>x.toString(16).padStart(2,'0')).join('')}
 let gameSeen=false,duelBusy=false,myBell=null;
 let loginErr='',showBulk=false,bulkMsg='',ripMsg='',ripOk=false,shopMsg='',shopOk=false;
+let showCodes=false,pRipMsg='',pRipOk=false,badTries=0,lockUntil=0,myOut=null;
+// ---- MÃ SAU BẢNG TÊN ----
+const CODE_CHARS='ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // bỏ O/0, I/1/L cho khỏi nhầm
+const normCode=s=>String(s||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
+function genCode(){
+  let c;
+  do{c='';for(let i=0;i<5;i++)c+=CODE_CHARS[Math.floor(Math.random()*CODE_CHARS.length)]}
+  while(players.some(p=>p.code===c));
+  return c;
+}
+// Người chơi tự nhập mã của bảng tên vừa xé
+function codeRip(){
+  const mine=players.find(p=>p.id===me);
+  if(!mine||mine.out)return 'Bạn đã bị loại, không thể xé.';
+  if(!game||game.over)return 'Trò chơi chưa bắt đầu hoặc đã kết thúc.';
+  if(!running()&&!final())return 'Trò chơi đang tạm dừng.';
+  if(now()<lockUntil)return 'Nhập sai nhiều lần. Thử lại sau '+Math.ceil((lockUntil-now())/1000)+' giây.';
+  const c=normCode($('#rc').value);
+  if(!c)return 'Hãy nhập mã ở mặt sau bảng tên.';
+  const v=players.find(p=>p.code===c);
+  if(!v||v.id===me){
+    badTries++;
+    if(badTries>=3){badTries=0;lockUntil=now()+60000;return 'Sai mã 3 lần. Khoá nhập mã 60 giây.'}
+    return 'Mã không đúng. Kiểm tra lại (còn '+(3-badTries)+' lần trước khi bị khoá 1 phút).';
+  }
+  if(v.out)return v.name+' đã bị loại từ trước.';
+  badTries=0;
+  const r=doRip(me,v.id);
+  if(typeof r==='object'){$('#rc').value='';vib([200,100,200])}
+  return r;
+}
 
 function save(id,patch){return pdoc(id).update(patch).catch(e=>console.error(e))}
 function multi(obj){return db.ref().update(obj).catch(e=>console.error(e))}
@@ -116,7 +150,7 @@ function adjust(p,delta){
   }
   const raw=rem(p)+delta*MIN;
   const txt='BTC '+(delta>0?'cộng +':'trừ ')+delta+' phút';
-  return save(p.id,raw<=0?{bell:true,base:0,ref:null,last:txt+' → đeo lục lạc 🔔'}:{base:raw,ref:running()?now():null,last:txt});
+  return save(p.id,raw<=0?{bell:true,bellAt:bt(),base:0,ref:null,last:txt+' → đeo lục lạc 🔔'}:{base:raw,ref:running()?now():null,last:txt});
 }
 
 // Ghi nhận một lần xé: A xé B
@@ -142,27 +176,22 @@ function doRip(aId,bId){
   if(fin){
     P(A.id,'last','Xé '+B.name+cTxt);
     msg=A.name+' xé '+B.name+'.';
-  }else if(A.bell&&B.bell){
+  }else{
+    // MỌI lần xé: trừ những người bình thường khác trước, rồi người xé lên hạng nhất (hơn người nhì 10 phút)
+    if(dagger)P(A.id,'itemUsed',true);
     const others=alive().filter(p=>!p.bell&&p.id!==A.id&&p.id!==B.id);
-    const top=others.reduce((m,p)=>Math.max(m,rem(p)),0);
-    const nb=top+REDEEM_BONUS*MIN;
+    const top=others.reduce((m,p)=>Math.max(m,rem(p)-REDEEM_PENALTY*MIN),0); // hạng nhất SAU khi bị trừ
+    const nb=Math.max(rem(A),top+REDEEM_BONUS*MIN); // đang dẫn xa hơn thì giữ nguyên giờ cũ
+    const was=A.bell;
     P(A.id,'bell',false);P(A.id,'base',nb);P(A.id,'ref',running()?now():null);
-    P(A.id,'last','Xé '+B.name+' → tháo lục lạc 🔓, có '+fmt(nb)+cTxt);
+    P(A.id,'last',(dagger?'Dùng 🗡️ Dao găm xé ':'Xé ')+B.name+(was?' → tháo lục lạc 🔓':'')+' → lên hạng nhất với '+fmt(nb));
     const fell=[];
     for(const o of others){
       const raw=rem(o)-REDEEM_PENALTY*MIN;
-      if(raw<=0){P(o.id,'bell',true);P(o.id,'base',0);P(o.id,'ref',null);P(o.id,'last',A.name+' tháo lục lạc → bạn bị trừ '+REDEEM_PENALTY+' phút → đeo lục lạc 🔔');fell.push(o.name)}
-      else{P(o.id,'base',raw);P(o.id,'ref',running()?now():null);P(o.id,'last',A.name+' tháo lục lạc → bạn bị trừ '+REDEEM_PENALTY+' phút')}
+      if(raw<=0){P(o.id,'bell',true);P(o.id,'bellAt',bt());P(o.id,'base',0);P(o.id,'ref',null);P(o.id,'last',A.name+' xé '+B.name+' → bạn bị trừ '+REDEEM_PENALTY+' phút → đeo lục lạc 🔔');fell.push(o.name)}
+      else{P(o.id,'base',raw);P(o.id,'ref',running()?now():null);P(o.id,'last',A.name+' xé '+B.name+' → bạn bị trừ '+REDEEM_PENALTY+' phút')}
     }
-    msg=A.name+' tháo lục lạc với '+fmt(nb)+'. Mọi người bình thường bị trừ '+REDEEM_PENALTY+' phút.'+(fell.length?'\nPhải đeo lục lạc: '+fell.join(', '):'');
-  }else if(!A.bell&&B.bell){
-    if(NORMAL_RIP_BONUS>0){P(A.id,'base',rem(A)+NORMAL_RIP_BONUS*MIN);P(A.id,'ref',running()?now():null)}
-    P(A.id,'last','Xé '+B.name+(NORMAL_RIP_BONUS>0?' (+'+NORMAL_RIP_BONUS+' phút)':'')+cTxt);
-    msg=A.name+' xé '+B.name+'.';
-  }else{
-    P(A.id,'itemUsed',true);
-    P(A.id,'last','Dùng 🗡️ Dao găm xé '+B.name+cTxt);
-    msg=A.name+' dùng Dao găm xé '+B.name+'.';
+    msg=A.name+(dagger?' dùng Dao găm':'')+' xé '+B.name+(was?', tháo lục lạc':'')+' và lên hạng nhất với '+fmt(nb)+'. Mọi người bình thường khác bị trừ '+REDEEM_PENALTY+' phút.'+(fell.length?'\nPhải đeo lục lạc: '+fell.join(', '):'');
   }
   multi(u);
   return {ok:msg};
@@ -206,6 +235,8 @@ async function init(){
       if(myBell===false&&b){vib([800,200,800,200,800]);setTimeout(()=>alert_('🔔 HẾT GIỜ! Bạn phải ĐEO LỤC LẠC vào chân ngay.'),50)}
       if(myBell===true&&!b&&!mine.out){vib([300,100,300]);setTimeout(()=>alert_('🔓 Bạn đã được tháo lục lạc!'),50)}
       myBell=b;
+      if(myOut===false&&mine.out){vib([1000,300,1000]);setTimeout(()=>alert_('💀 Bạn đã bị loại. '+(mine.last||'')),50)}
+      myOut=!!mine.out;
     }
     render()},e=>console.error(e));
   db.ref('game').on('value',s=>{
@@ -248,18 +279,38 @@ function tick(){
   if(!isHost||!game||game.over)return;
   if(game.duel){if(players.length>1&&alive().length<=1)endGame('last');return}
   if(!running())return;
-  for(const p of alive()){if(!p.bell&&rem(p)<=0&&!p.busy){p.busy=1;save(p.id,{bell:true,base:0,ref:null,last:'Hết giờ → đeo lục lạc 🔔'})}}
+  for(const p of alive()){if(!p.bell&&rem(p)<=0&&!p.busy){p.busy=1;save(p.id,{bell:true,bellAt:bt(),base:0,ref:null,last:'Hết giờ → đeo lục lạc 🔔'})}}
+  // Không đủ người đeo 🔔 → người bình thường ít giờ nhất phải đeo
+  const firstOut=Math.min(...players.map(startMs));
+  if(alive().length>2&&gel()>=firstOut){
+    const bells=alive().filter(p=>p.bell||p.busy).length;
+    const need=MIN_BELLS-bells;
+    if(need>0){
+      alive().filter(p=>!p.bell&&!p.busy).sort((a,b)=>rem(a)-rem(b)).slice(0,need)
+        .forEach(p=>{p.busy=1;save(p.id,{bell:true,bellAt:bt(),base:0,ref:null,last:'Không còn ai đeo lục lạc → bạn ít giờ nhất nên phải đeo 🔔'})});
+    }
+  }
   const n=alive().length;
   if(players.length>1&&n<=1)endGame('last');
-  else if(players.length>2&&n===2)startDuel(false);
-  else if(gel()>=TOTAL)startDuel(true);
+  else if(players.length>2&&n===2)startDuel();
+  else if(gel()>=TOTAL)timeUp();
 }
-// Còn 2 người (hoặc hết 90 phút): dừng đồng hồ, chuyển sang đối kháng
-function startDuel(ffa){
+// Hết giờ: ai còn nhiều thời gian nhất thắng. Nếu bằng nhau → đối kháng giữa những người đó, BTC bấm người thắng.
+function timeUp(){
+  if(duelBusy||(game&&game.duel)||(game&&game.over))return;
+  duelBusy=true;
+  const score=p=>rem(p);
+  const al=alive(),sec=p=>Math.floor(score(p)/1000),best=Math.max(...al.map(sec));
+  const tied=al.filter(p=>sec(p)===best);
+  if(tied.length===1){endGame('time',tied[0].id);return}
+  players.forEach(p=>{if(p.ref)save(p.id,{base:rem(p),ref:null})});
+  setGame({base:TOTAL,ref:null,duel:true,tie:tied.map(p=>p.id)});
+}
+function startDuel(){
   if(duelBusy||(game&&game.duel))return;
   duelBusy=true;
   players.forEach(p=>{if(p.ref)save(p.id,{base:rem(p),ref:null})});
-  setGame({base:Math.min(TOTAL,gel()),ref:null,duel:true,ffa:!!ffa});
+  setGame({base:Math.min(TOTAL,gel()),ref:null,duel:true});
 }
 function endGame(why,winner){
   if(game&&game.over)return;
@@ -274,17 +325,19 @@ function banner(){
   let h='';
   if(game&&game.over){
     const w=players.find(p=>p.id===game.winner);
-    const why={last:'là người trụ lại cuối cùng',duel:'thắng trận đối kháng 1:1'}[game.over]||'';
+    const why={last:'là người trụ lại cuối cùng',duel:'thắng trận đối kháng',time:'còn nhiều thời gian nhất khi hết giờ',lastbell:'trụ được lâu nhất trước khi phải đeo chuông'}[game.over]||'';
     h+=`<div class="banner b-win">🏆 ${w?esc(w.name):'—'} chiến thắng! (${why})</div>`;
   }else if(final()){
     const al=alive();
     if(isHost||al.some(p=>p.id===me)){
-      h+=game.ffa&&al.length>2
-        ?`<div class="banner b-duel pulse">⏰ HẾT 90 PHÚT !!!<br>TẤT CẢ ĐẶC VỤ CÒN LẠI ĐỐI KHÁNG TỰ DO: AI CŨNG XÉ ĐƯỢC AI.<br>NGƯỜI CUỐI CÙNG CHIẾN THẮNG.</div>`
+      const tie=(game.tie||[]).map(pname);
+      h+=game.tie
+        ?`<div class="banner b-duel pulse">⏰ HẾT GIỜ !!!<br>HOÀ GIỮA: ${esc(tie.join(', '))}<br>ĐỐI KHÁNG ĐỂ PHÂN THẮNG BẠI</div>`
         :`<div class="banner b-duel pulse">⚔️ HAI ĐẶC VỤ DI CHUYỂN VỀ ĐIỂM TẬP KẾT !!!<br>XÉ BẢNG TÊN CHÍNH THỨC CHUYỂN SANG HÌNH THỨC ĐỐI KHÁNG 1:1</div>`;
     }
-    if(isHost&&al.length===2){
-      h+=`<div class="card"><div class="mu" style="margin-bottom:6px">Đồng hồ đã dừng. Sau trận đối kháng, bấm tên người thắng để kết thúc game:</div><div class="row">${al.map(p=>`<button class="pri" data-a="duelwin" data-id="${p.id}">🏆 ${esc(p.name)} thắng</button>`).join('')}</div></div>`;
+    const cand=game.tie?al.filter(p=>game.tie.includes(p.id)):al;
+    if(isHost&&(game.tie||al.length===2)){
+      h+=`<div class="card"><div class="mu" style="margin-bottom:6px">Đồng hồ đã dừng. Sau trận đối kháng, bấm tên người thắng để kết thúc game:</div><div class="row">${cand.map(p=>`<button class="pri" data-a="duelwin" data-id="${p.id}">🏆 ${esc(p.name)} thắng</button>`).join('')}</div></div>`;
     }
   }
   return h;
@@ -292,9 +345,9 @@ function banner(){
 
 function render(){
   if(!db)return;
-  const st=!game?'Chưa bắt đầu':game.over?'Đã kết thúc':final()?(game.ffa&&alive().length>2?'ĐỐI KHÁNG TỰ DO':'ĐỐI KHÁNG 1:1'):running()?'ĐANG CHẠY':'Tạm dừng';
+  const st=!game?'Chưa bắt đầu':game.over?'Đã kết thúc':final()?(game.tie?'HOÀ – ĐỐI KHÁNG PHÂN THẮNG BẠI':'ĐỐI KHÁNG 1:1'):running()?'ĐANG CHẠY':'Tạm dừng';
   let h=banner();
-  h+=`<div class="card"><div class="row" style="justify-content:space-between"><div><b>Trạng thái:</b> ${st}</div><div class="mu">Còn sống: <b>${alive().length}</b> · 🔔 <b>${alive().filter(p=>p.bell).length}</b> · Đồng hồ game: <b id="gt">${fmt(Math.max(0,TOTAL-gel()))}</b> / 90:00</div></div>`;
+  h+=`<div class="card"><div class="row" style="justify-content:space-between"><div><b>Trạng thái:</b> ${st}</div><div class="mu">Còn sống: <b>${alive().length}</b> · 🔔 <b>${alive().filter(p=>p.bell).length}</b> · Đồng hồ game: <b id="gt">${fmt(Math.max(0,TOTAL-gel()))}</b> / ${fmt(TOTAL)}</div></div>`;
   if(isHost){
     h+=`<div class="row" style="margin-top:10px">
     ${final()?'':running()?'<button data-a="pause">⏸ Tạm dừng</button>':'<button class="pri" data-a="start">▶ '+(game&&!game.over&&game.base?'Tiếp tục':'Bắt đầu game')+'</button>'}
@@ -302,7 +355,7 @@ function render(){
   }
   h+='</div>';
   h+= isHost?hostView():playerView();
-  const keep={};['nn','np','ng','who','pw','bulk','ra','rb','sp','sk'].forEach(i=>{const el=document.getElementById(i);if(el)keep[i]=el.value});
+  const keep={};['nn','np','nc','ng','who','pw','bulk','ra','rb','sp','sk','rc'].forEach(i=>{const el=document.getElementById(i);if(el)keep[i]=el.value});
   const ae=document.activeElement,act=ae&&ae.id,ss=ae&&ae.selectionStart;
   $('#app').innerHTML=h;
   Object.entries(keep).forEach(([i,v])=>{const el=document.getElementById(i);if(el&&[...(el.options||[{value:v}])].some(o=>o.value===v))el.value=v});
@@ -328,7 +381,10 @@ function playerRows(host){
    ${full?`<div class="mu">⏱ Nhóm ${p.start||'?'} phút</div>`:''}
    ${see?`<div class="t ${p.out?'out':''}" data-t="${p.id}"></div>${itemChip(p)}`:''}
    ${full&&p.last?`<div class="mu">${esc(p.last)}</div>`:''}
-   ${host?`<div class="acts" style="width:100%">
+   ${host?`<div class="mu">🏷️ Mã bảng tên: ${p.code?`<b style="letter-spacing:2px">${p.code}</b>`:'<i>chưa có</i>'} <button data-a="code" data-id="${p.id}" style="padding:2px 6px;font-size:12px">✏️ ${p.code?'Sửa':'Gán'} mã</button></div>
+    <div class="mu">🔑 Mật khẩu: ${p.pwText?`<b>${esc(p.pwText)}</b>`:p.pw?'<i>(đặt từ bản cũ, không xem được – hãy đổi lại)</i>':'<i>chưa có</i>'}</div>
+    <div class="acts" style="width:100%"><button data-a="pwset" data-id="${p.id}">✏️ ${p.pw?'Đổi':'Đặt'} mật khẩu</button>${p.pw?`<button data-a="pwdel" data-id="${p.id}">✖ Xoá mật khẩu</button>`:''}</div>
+    <div class="acts" style="width:100%">
     <button data-a="adj" data-id="${p.id}" data-d="5">+5 phút</button>
     <button data-a="adj" data-id="${p.id}" data-d="-5">−5 phút</button>
     ${p.out||p.bell?'':`<button data-a="bell" data-id="${p.id}">🔔 Đeo</button>`}
@@ -348,7 +404,7 @@ function hostView(){
   const sold=(game&&game.sold)||{};
   return `<div class="card"><h2>🔪 Ghi nhận xé bảng tên</h2>
    <div class="row"><select id="ra"><option value="">Người xé…</option>${opt}</select> <b>xé</b> <select id="rb"><option value="">Người bị xé…</option>${opt}</select><button class="pri" data-a="rip">Xác nhận</button></div>
-   <div class="mu" style="margin-top:6px">${final()?'Đang đối kháng: ai cũng xé được ai.':'🏃 xé 🔔: loại người bị xé. 🔔 xé 🔔: người xé tháo lục lạc, nhận giờ = hạng nhất + '+REDEEM_BONUS+' phút, mọi người bình thường bị trừ '+REDEEM_PENALTY+' phút.'}</div>
+   <div class="mu" style="margin-top:6px">${final()?'Đang đối kháng: ai cũng xé được ai.':'Mỗi lần xé: người bị xé bị loại, mọi người bình thường khác bị trừ '+REDEEM_PENALTY+' phút, rồi người xé (tháo lục lạc nếu đang đeo) lên hạng nhất, hơn người nhì '+REDEEM_BONUS+' phút.'}</div>
    ${ripMsg?`<div class="msg ${ripOk?'okc':'err'}">${esc(ripMsg)}</div>`:''}</div>
    <div class="card"><h2>🛒 Chợ (vùng an toàn)</h2>
    <div class="row"><select id="sp"><option value="">Người mua…</option>${al.map(p=>`<option value="${p.id}">${p.bell?'🔔 ':''}${esc(p.name)}${p.item?' · đã mua':''}</option>`).join('')}</select>
@@ -357,11 +413,13 @@ function hostView(){
    ${shopMsg?`<div class="msg ${shopOk?'okc':'err'}">${esc(shopMsg)}</div>`:''}
    <div style="margin-top:10px">${shopList()}</div></div>
    <div class="card"><h2>Người chơi (${players.length})</h2>
-   <div class="row" style="margin-bottom:8px"><input id="nn" placeholder="Tên người chơi" maxlength="30"><input id="np" placeholder="Mật khẩu (vd 0101)" maxlength="30" autocomplete="off"><select id="ng">${GROUPS.map(g=>`<option value="${g}">Nhóm ${g} phút</option>`).join('')}</select><button class="gr" data-a="add">+ Thêm</button></div>
+   <div class="row" style="margin-bottom:8px"><input id="nn" placeholder="Tên người chơi" maxlength="30"><input id="np" placeholder="Mật khẩu (vd 0101)" maxlength="30" autocomplete="off"><input id="nc" placeholder="Mã bảng tên (trống = ngẫu nhiên)" maxlength="12" autocomplete="off" style="text-transform:uppercase"><select id="ng">${GROUPS.map(g=>`<option value="${g}">Nhóm ${g} phút</option>`).join('')}</select><button class="gr" data-a="add">+ Thêm</button></div>
+   <div class="row" style="margin-bottom:8px"><button data-a="codeall">🏷️ Tạo mã cho người chưa có</button><button data-a="codelist">${showCodes?'Đóng danh sách':'🖨 Danh sách mã để in'}</button></div>
+   ${showCodes?`<table style="border-collapse:collapse;margin:6px 0 10px;font-size:18px">${[...players].sort((a,b)=>a.name.localeCompare(b.name,'vi')).map(p=>`<tr><td style="padding:4px 14px 4px 0">${esc(p.name)}</td><td style="padding:4px 0;font-weight:800;letter-spacing:3px">${p.code||'—'}</td></tr>`).join('')}</table>`:''}
    <div style="margin-bottom:8px"><button data-a="bulktoggle">${showBulk?'Đóng':'🔒 Nhập mật khẩu hàng loạt'}</button></div>
    ${showBulk?`<div class="mu">Mỗi dòng một người, dạng: TÊN - MẬT KHẨU (người chưa có trong danh sách sẽ bị bỏ qua)</div><textarea id="bulk" rows="8" style="width:100%;margin-top:6px"></textarea><div class="row" style="margin-top:6px"><button class="pri" data-a="bulkgo">Áp dụng</button></div><div class="mu" style="white-space:pre-line;margin-top:6px">${esc(bulkMsg)}</div>`:''}
    ${playerRows(true)}</div>
-   <div class="mu">Chọn nhóm thời gian cho từng người trước khi bấm Bắt đầu. Hết giờ, người chơi tự chuyển sang 🔔 (không bị loại). Chỉ bị loại khi bị xé. Còn 2 người thì tự chuyển sang đối kháng 1:1. Hết 90 phút mà còn hơn 2 người thì tất cả đối kháng tự do.</div>`;
+   <div class="mu">Chọn nhóm thời gian cho từng người trước khi bấm Bắt đầu. Hết giờ, người chơi tự chuyển sang 🔔 (không bị loại). Chỉ bị loại khi bị xé. Còn 2 người thì tự chuyển sang đối kháng 1:1. Hết ${TOTAL/MIN} phút thì ai còn nhiều thời gian nhất thắng; nếu ai cũng đang đeo chuông thì người phải đeo muộn nhất thắng.</div>`;
 }
 
 function rulesCard(){
@@ -369,11 +427,14 @@ function rulesCard(){
   • Hết giờ của bạn → đeo 🔔 lục lạc vào chân.<br>
   • 🏃 Người bình thường chỉ được xé người đeo 🔔, không được xé nhau.<br>
   • 🔔 Người đeo lục lạc chỉ được xé người đeo 🔔 khác.<br>
-  • 🔔 xé được 🔔 → tháo lục lạc, nhận giờ = hạng nhất + ${REDEEM_BONUS} phút, và mọi người bình thường bị trừ ${REDEEM_PENALTY} phút.<br>
+  • Mỗi lần xé được ai → mọi người bình thường khác bị trừ ${REDEEM_PENALTY} phút, rồi người xé (tháo lục lạc nếu đang đeo) lên hạng nhất, hơn người nhì đúng ${REDEEM_BONUS} phút.<br>
   • Bị xé là bị loại, và phải giao toàn bộ xu đang giữ cho người xé.<br>
   • Nhặt ví xu, mang ra chợ (vùng an toàn) để mua vật phẩm. Mỗi người chỉ được mua 1 lần, mỗi món chỉ có 1.<br>
-  • Còn 2 người → đối kháng 1:1. Hết 90 phút mà còn hơn 2 người → tất cả đối kháng tự do.<br>
-  • Người sống sót cuối cùng chiến thắng.</div></details></div>`;
+  • Sân luôn có ít nhất ${MIN_BELLS} người đeo 🔔. Nếu không còn ai, người bình thường ít giờ nhất phải đeo ngay.<br>
+  • Xé được bảng tên → nhập mã ở mặt sau vào ô "Vừa xé được bảng tên?" trên trang của bạn. Giữ lại bảng tên để BTC kiểm tra.<br>
+  • Còn 2 người → đối kháng 1:1, chuông không còn quan trọng.<br>
+  • Hết ${TOTAL/MIN} phút → ai còn nhiều thời gian nhất chiến thắng. Nếu bằng giờ → đối kháng để phân thắng bại.<br>
+  • Người trụ lại cuối cùng (hoặc nhiều giờ nhất khi hết giờ) chiến thắng.</div></details></div>`;
 }
 
 function playerView(){
@@ -391,14 +452,18 @@ function playerView(){
      <div class="big ${mine.out?'out':''}" data-t="${mine.id}"></div>
      ${mine.bell||mine.out?'':'<div class="mu" style="text-align:center">thời gian còn lại trước khi đeo lục lạc</div>'}
      ${note}
-     ${mine.item?'':'<div class="mu" style="text-align:center;margin-top:6px">🛒 Bạn chưa dùng lượt mua ở chợ</div>'}
      <div style="text-align:center;margin-top:6px">${itemChip(mine)}</div>
      <div class="mu" style="text-align:center;margin-top:6px">${mine.last?esc(mine.last):''}</div>
      ${mine.intel?'<div class="mu" style="text-align:center;margin-top:6px">📡 Bạn có Radar: xem được thời gian của mọi người ở bảng bên dưới</div>':''}
-     <div class="row" style="justify-content:center;margin-top:10px"><button data-a="notme">Đăng xuất</button></div></div>`;
+     <div class="row" style="justify-content:center;margin-top:10px"><button data-a="notme">🔒 Đăng xuất (cần PIN BTC)</button></div></div>`;
+    if(!mine.out&&game&&!game.over&&(running()||final())){
+      h+=`<div class="card"><h2>🔪 Vừa xé được bảng tên?</h2>
+       <div class="mu" style="margin-bottom:6px">Nhập mã ở mặt sau bảng tên bạn vừa xé. Giữ lại bảng tên để BTC kiểm tra.</div>
+       <div class="row"><input id="rc" placeholder="VD: K7M2Q" maxlength="8" autocomplete="off" autocapitalize="characters" style="text-transform:uppercase;font-size:20px;letter-spacing:3px;width:9em"><button class="pri" data-a="coderip">Xác nhận xé</button></div>
+       ${pRipMsg?`<div class="msg ${pRipOk?'okc':'err'}">${esc(pRipMsg)}</div>`:''}</div>`;
+    }
   }
   h+=rulesCard();
-  h+=`<div class="card"><h2>🛒 Chợ</h2>${shopList()}</div>`;
   h+=`<div class="card"><h2>Đặc vụ</h2>${playerRows(false)}</div>`;
   return h;
 }
@@ -425,7 +490,13 @@ document.addEventListener('click',async e=>{
     else if(await hashPw(pid,pv)===pl.pw){me=pid;myBell=null;loginErr='';try{localStorage.setItem('me',me)}catch(e){}}
     else loginErr='Sai mật khẩu.';
     render()}
-  else if(a==='notme'){me=null;myBell=null;try{localStorage.removeItem('me')}catch(e){}render()}
+  else if(a==='coderip'){const r=codeRip();if(r===''){return}pRipOk=typeof r==='object';pRipMsg=pRipOk?'✅ '+r.ok:r;render()}
+  else if(a==='notme'){
+    // Đăng xuất cần mã PIN của BTC, để người chơi không tự thoát hay vào tài khoản người khác
+    const pin=window.prompt('Nhập mã PIN của BTC để đăng xuất');
+    if(pin===null)return;
+    if(pin!==HOST_PIN){window.alert('Sai mã PIN. Hãy nhờ BTC đăng xuất giúp bạn.');return}
+    me=null;myBell=null;try{localStorage.removeItem('me')}catch(e){}render()}
   else if(!isHost)return;
   else if(a==='rip'){
     const r=doRip($('#ra').value,$('#rb').value);
@@ -447,32 +518,51 @@ document.addEventListener('click',async e=>{
       if(!m){bad.push(ln);continue}
       const pl=players.find(x=>nk(x.name)===nk(m[1]));
       if(!pl){bad.push(m[1].trim());continue}
-      await save(pl.id,{pw:await hashPw(pl.id,m[2])});ok.push(pl.name);
+      await save(pl.id,{pw:await hashPw(pl.id,m[2]),pwText:m[2].trim()});ok.push(pl.name);
     }
     bulkMsg='Đã đặt mật khẩu cho '+ok.length+' người: '+ok.join(', ')+'.'+(bad.length?'\nKhông khớp: '+bad.join(', '):'');
     if(!bad.length)$('#bulk').value='';
     render()}
-  else if(a==='add'){const n=$('#nn').value.trim(),pv=$('#np').value,g=+$('#ng').value||GROUPS[0];if(n){const nid='p'+Math.random().toString(36).slice(2,9);const d={name:n,start:g,base:g*MIN,ref:running()?now():null,out:false,bell:false,last:''};if(pv.trim())d.pw=await hashPw(nid,pv);$('#nn').value='';$('#np').value='';await pdoc(nid).set(d)}}
+  else if(a==='add'){const n=$('#nn').value.trim(),pv=$('#np').value,g=+$('#ng').value||GROUPS[0];
+    const nc=normCode($('#nc').value);
+    if(nc){const dup=players.find(x=>x.code===nc);if(dup){window.alert('Mã '+nc+' đang là của '+dup.name+'. Hãy chọn mã khác.');return}}
+    if(n){$('#nc').value='';const nid='p'+Math.random().toString(36).slice(2,9);const d={name:n,code:nc||genCode(),start:g,base:g*MIN,ref:running()?now():null,out:false,bell:false,last:''};if(pv.trim()){d.pw=await hashPw(nid,pv);d.pwText=pv.trim()}$('#nn').value='';$('#np').value='';await pdoc(nid).set(d)}}
   else if(a==='start'){
     if(!game||!game.base&&!game.over){
       players.forEach(q=>save(q.id,{base:startMs(q),ref:now(),out:false,bell:false,item:null,itemUntil:null,itemUsed:null,intel:null,last:''}));
       duelBusy=false;ripMsg='';shopMsg='';
-      setGame({base:0,ref:now(),over:null,winner:null,duel:null,ffa:null,sold:null})}
+      setGame({base:0,ref:now(),over:null,winner:null,duel:null,tie:null,sold:null})}
     else{players.forEach(q=>{if(!q.out&&!q.bell)save(q.id,{base:rem(q),ref:now()})});setGame({ref:now()})}
   }
   else if(a==='pause'){players.forEach(q=>{if(q.ref)save(q.id,{base:rem(q),ref:null})});setGame({base:gel(),ref:null})}
   else if(a==='reset'){
     if(!confirmReset){confirmReset=true;render();return}
     confirmReset=false;
-    for(const q of players)await pdoc(q.id).set({name:q.name,start:q.start||GROUPS[0],base:startMs(q),ref:null,out:false,bell:false,last:'',pw:q.pw||null});
+    for(const q of players)await pdoc(q.id).set({name:q.name,start:q.start||GROUPS[0],base:startMs(q),ref:null,out:false,bell:false,last:'',pw:q.pw||null,pwText:q.pwText||null,code:q.code||null});
     duelBusy=false;ripMsg='';shopMsg='';
     await gdoc().set({base:0,ref:null,over:null,winner:null});
   }
   else if(a==='adj'&&p){adjust(p,+b.dataset.d)}
-  else if(a==='bell'&&p){save(id,{bell:true,base:0,ref:null,last:'BTC cho đeo lục lạc 🔔'})}
+  else if(a==='bell'&&p){save(id,{bell:true,bellAt:bt(),base:0,ref:null,last:'BTC cho đeo lục lạc 🔔'})}
   else if(a==='duelwin'&&p){endGame('duel',id)}
   else if(a==='out'&&p){save(id,{out:true,base:0,ref:null,last:'BTC loại'})}
   else if(a==='del'&&p){pdoc(id).delete()}
+  else if(a==='code'&&p){
+    const v=window.prompt('Mã bảng tên cho '+p.name+' (chỉ chữ và số; để trống = tạo ngẫu nhiên):',p.code||'');
+    if(v===null)return;
+    const c=v.trim()?normCode(v):genCode();
+    if(!c){window.alert('Mã chỉ gồm chữ và số.');return}
+    const dup=players.find(x=>x.id!==id&&x.code===c);
+    if(dup){window.alert('Mã '+c+' đang là của '+dup.name+'. Hãy chọn mã khác.');return}
+    save(id,{code:c})}
+  else if(a==='codeall'){for(const q of players)if(!q.code){q.code=genCode();await save(q.id,{code:q.code})}}
+  else if(a==='codelist'){showCodes=!showCodes;render()}
+  else if(a==='pwset'&&p){
+    const v=window.prompt('Mật khẩu mới cho '+p.name+':',p.pwText||'');
+    if(v===null)return;
+    if(!v.trim()){window.alert('Mật khẩu không được để trống. Muốn bỏ mật khẩu thì bấm "Xoá mật khẩu".');return}
+    save(id,{pw:await hashPw(id,v),pwText:v.trim()})}
+  else if(a==='pwdel'&&p){if(window.confirm('Xoá mật khẩu của '+p.name+'? Người này sẽ không đăng nhập được cho đến khi BTC đặt lại.'))save(id,{pw:null,pwText:null})}
 });
 init();
 </script>
