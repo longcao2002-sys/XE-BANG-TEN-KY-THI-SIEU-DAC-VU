@@ -61,22 +61,22 @@ const FIREBASE_CONFIG={
 };
 const HOST_PIN="00"; // mã PIN của BTC, hãy đổi
 // ======================
-const BUILD="20261217010000";
+const BUILD="20261217030000";
 const MIN=60000, TOTAL=90*MIN;   // tổng thời gian chơi
 // ---- LUẬT CHƠI (đổi số ở đây) ----
-const GROUPS=[10,20,30,40,50,60];   // các nhóm thời gian khởi đầu (phút) trước khi đeo lục lạc
-// Mỗi lần xé: mọi người bình thường khác bị trừ REDEEM_PENALTY phút TRƯỚC,
+const GROUPS=[10,20,30,40,50,60];   // các nhóm thời gian khởi đầu (phút) trước khi trở thành Con Mồi
+// Mỗi lần xé: mọi Thợ Săn khác bị trừ REDEEM_PENALTY phút TRƯỚC,
 // rồi người xé lên hạng nhất: giờ = hạng nhất (sau khi trừ) + REDEEM_BONUS phút (nếu đang có nhiều hơn thì giữ nguyên)
 const REDEEM_BONUS=10;
 const REDEEM_PENALTY=10;
-const MIN_BELLS=1;                  // luôn có ít nhất bao nhiêu người đeo 🔔 (tính từ lúc nhóm đầu tiên hết giờ)
+const MIN_BELLS=1;                  // luôn có ít nhất bao nhiêu Con Mồi 🔔 (tính từ lúc nhóm đầu tiên hết giờ)
 // ---- CHỢ: mỗi món chỉ có 1, mỗi người chỉ mua 1 lần ----
-// who: 'any' = ai cũng mua được, 'normal' = chỉ người bình thường, 'bell' = chỉ người đeo lục lạc
+// who: 'any' = ai cũng mua được, 'normal' = chỉ Thợ Săn, 'bell' = chỉ Con Mồi 🔔
 // dur: số phút hiệu lực (món có thời hạn)
 const SHOP={
-  acid:{n:'🔫 Súng acid',price:15,who:'any',d:'Bắn trúng bảng tên của đối thủ, họ bị loại ngay lập tức. Dùng 1 lần, bắn được cả người bình thường.'},
+  acid:{n:'🔫 Súng acid',price:15,who:'any',d:'Bắn trúng bảng tên của đối thủ, họ bị loại ngay lập tức. Dùng 1 lần, bắn được cả Thợ Săn.'},
   revive:{n:'✨ Bùa hồi sinh',price:12,who:'any',d:'Bị xé bảng tên lần đầu thì được hồi sinh (thời gian không được đặt lại).'},
-  mark:{n:'☠️ Dấu ấn tử thần',price:12,who:'any',d:'Xé được bảng tên của bất kỳ ai, kể cả người bình thường.'},
+  mark:{n:'☠️ Dấu ấn tử thần',price:12,who:'any',d:'Xé được bảng tên của bất kỳ ai, kể cả Thợ Săn.'},
   cloak:{n:'🧥 Áo khoác tàng hình',price:10,dur:10,who:'any',d:'Không bị xé bảng tên trong 10 phút, có hiệu lực ngay khi mua.'},
   small:{n:'🔹 Bảng tên thu nhỏ',price:10,who:'any',d:'Bảng tên của bạn có kích thước nhỏ hơn.'},
   giant:{n:'🔶 Bảng tên khổng lồ',price:7,who:'any',target:true,d:'Ám lên một người khác: họ đeo bảng tên khổng lồ đến hết trận.'},
@@ -87,7 +87,7 @@ const SHOP={
   intel:{n:'📡 Tình báo nội bộ',price:4,who:'any',d:'Biết chính xác thời gian còn lại của tất cả người chơi.'},
   bomb:{n:'💣 Bom cảm tử',price:2,who:'any',d:'Khi bị xé, bạn vẫn bị loại nhưng người xé không được lên hạng.'},
 };
-const WHO={any:'Ai cũng mua được',normal:'Chỉ người bình thường',bell:'Chỉ người đeo 🔔'};
+const WHO={any:'Ai cũng mua được',normal:'Chỉ Thợ Săn',bell:'Chỉ Con Mồi 🔔'};
 
 let db=null,isHost=false,players=[],game=null,me=null,confirmReset=false;
 try{me=localStorage.getItem('me')}catch(e){}
@@ -101,6 +101,17 @@ const fmt=ms=>{const s=Math.ceil(ms/1000),m=Math.floor(s/60);return String(m).pa
 const alive=()=>players.filter(p=>!p.out);
 const running=()=>!!(game&&game.ref);
 const final=()=>!!(game&&game.duel&&!game.over); // giai đoạn đối kháng: lục lạc không còn quan trọng
+// 👑 Giai đoạn vương miện: chỉ còn 1 Thợ Săn, người đó có thời gian vô hạn
+const crown=()=>!!(game&&game.crown&&!game.duel&&!game.over);
+const isKing=p=>crown()&&!p.out&&!p.bell;
+// Chuyển vai Thợ Săn duy nhất cho người xé A (Thợ Săn cũ, nếu còn sống, thành Con Mồi)
+function crownTo(u,A,exceptId){
+  const P=(id,k,v)=>{u['players/'+id+'/'+k]=v};
+  const H=alive().find(p=>!p.bell&&p.id!==A.id&&p.id!==exceptId);
+  if(H){P(H.id,'bell',true);P(H.id,'bellAt',bt());P(H.id,'base',0);P(H.id,'ref',null);P(H.id,'last',A.name+' cướp vai Thợ Săn → bạn trở thành Con Mồi 🔔')}
+  P(A.id,'bell',false);P(A.id,'base',MIN);P(A.id,'ref',null);
+  return H;
+}
 const bt=()=>Math.min(gel(),TOTAL); // giờ game hiện tại, dùng để ghi lúc bắt đầu đeo chuông
 const startMs=p=>(p.start||GROUPS[0])*MIN;
 const pdoc=id=>({update:p=>db.ref('players/'+id).update(p),set:p=>db.ref('players/'+id).set(p),delete:()=>db.ref('players/'+id).remove()});
@@ -146,11 +157,11 @@ const canBypass=p=>(p.item==='mark')||(p.item==='acid'&&!p.itemUsed); // đượ
 function adjust(p,delta){
   if(p.bell){
     if(delta<=0)return;
-    return save(p.id,{bell:false,base:delta*MIN,ref:running()?now():null,last:'BTC tháo lục lạc, cho '+delta+' phút'});
+    return save(p.id,{bell:false,base:delta*MIN,ref:running()?now():null,last:'BTC cho trở lại làm Thợ Săn với '+delta+' phút'});
   }
   const raw=rem(p)+delta*MIN;
   const txt='BTC '+(delta>0?'cộng +':'trừ ')+delta+' phút';
-  return save(p.id,raw<=0?{bell:true,bellAt:bt(),base:0,ref:null,last:txt+' → đeo lục lạc 🔔'}:{base:raw,ref:running()?now():null,last:txt});
+  return save(p.id,raw<=0?{bell:true,bellAt:bt(),base:0,ref:null,last:txt+' → trở thành Con Mồi 🔔'}:{base:raw,ref:running()?now():null,last:txt});
 }
 
 // Ghi nhận một lần xé: A xé B
@@ -164,9 +175,9 @@ function doRip(aId,bId){
   if(!fin&&!B.bell){
     if(A.item==='mark')tool='mark';
     else if(A.item==='acid'&&!A.itemUsed)tool='acid';
-    else return A.bell?'Người đeo 🔔 không được xé người bình thường (trừ khi có ☠️ Dấu ấn tử thần hoặc 🔫 Súng acid).':'Hai người bình thường không được xé nhau (trừ khi có ☠️ Dấu ấn tử thần hoặc 🔫 Súng acid).';
+    else return A.bell?'Con Mồi 🔔 không được xé Thợ Săn (trừ khi có ☠️ Dấu ấn tử thần hoặc 🔫 Súng acid).':'Hai Thợ Săn không được xé nhau (trừ khi có ☠️ Dấu ấn tử thần hoặc 🔫 Súng acid).';
   }
-  // Súng acid: dùng 1 lần, kể cả khi bắn người đeo 🔔
+  // Súng acid: dùng 1 lần, kể cả khi bắn Con Mồi 🔔
   const u={},P=(id,k,v)=>{u['players/'+id+'/'+k]=v};
   if(tool==='acid')P(A.id,'itemUsed',true);
   const how=tool==='acid'?' (🔫 Súng acid)':tool==='mark'?' (☠️ Dấu ấn tử thần)':'';
@@ -175,13 +186,26 @@ function doRip(aId,bId){
     P(B.id,'itemUsed',true);P(B.id,'code',null);
     P(B.id,'last','Bị '+A.name+' xé'+how+' → ✨ Bùa hồi sinh cứu bạn! Gặp BTC lấy bảng tên mới.');
     P(A.id,'last','Xé '+B.name+how+' nhưng '+B.name+' có ✨ Bùa hồi sinh');
+    let cm='';
+    if(!fin&&crown()&&A.bell){
+      // Vương miện: người xé vẫn cướp được vai; nếu B là Thợ Săn thì B thành Con Mồi
+      if(!B.bell){P(B.id,'bell',true);P(B.id,'bellAt',bt());P(B.id,'base',0);P(B.id,'ref',null)}
+      crownTo(u,A,B.id);
+      P(A.id,'last','Xé '+B.name+how+' → 👑 trở thành Thợ Săn duy nhất');
+      cm='\n👑 '+A.name+' trở thành Thợ Săn duy nhất.';
+    }
     multi(u);
-    return {ok:B.name+' dùng ✨ Bùa hồi sinh nên không bị loại, thời gian giữ nguyên. Không ai được cộng hay trừ giờ.\nBTC cần cấp bảng tên và mã mới cho '+B.name+'.'};
+    return {ok:B.name+' dùng ✨ Bùa hồi sinh nên không bị loại'+(cm?'.':', thời gian giữ nguyên. Không ai được cộng hay trừ giờ.')+cm+'\nBTC cần cấp bảng tên và mã mới cho '+B.name+'.'};
   }
   P(B.id,'out',true);P(B.id,'base',0);P(B.id,'ref',null);
   P(B.id,'last','Bị '+A.name+' xé'+how);
   // Bom cảm tử: người bị xé vẫn bị loại, nhưng không ai thay đổi thời gian
-  if(!fin&&B.item==='bomb'){
+  if(!fin&&crown()&&B.item==='bomb'&&B.bell){
+    P(A.id,'last','Xé '+B.name+how+' nhưng dính 💣 Bom cảm tử: không được làm Thợ Săn');
+    multi(u);
+    return {ok:A.name+' xé '+B.name+how+'. '+B.name+' có 💣 Bom cảm tử nên '+A.name+' không cướp được vai Thợ Săn.'};
+  }
+  if(!fin&&!crown()&&B.item==='bomb'){
     P(A.id,'last','Xé '+B.name+how+' nhưng dính 💣 Bom cảm tử: không được lên hạng');
     multi(u);
     return {ok:A.name+' xé '+B.name+how+'. '+B.name+' có 💣 Bom cảm tử nên '+A.name+' không được lên hạng, không ai bị trừ giờ.'};
@@ -192,21 +216,30 @@ function doRip(aId,bId){
   if(fin){
     P(A.id,'last','Xé '+B.name+how);
     msg=A.name+' xé '+B.name+how+'.';
+  }else if(crown()){
+    if(!A.bell){
+      P(A.id,'last','Xé '+B.name+how+' → vẫn là Thợ Săn duy nhất 👑');
+      msg=A.name+' (Thợ Săn duy nhất) xé '+B.name+how+'. '+A.name+' giữ vai Thợ Săn.';
+    }else{
+      const H=crownTo(u,A,B.id);
+      P(A.id,'last','Xé '+B.name+how+' → 👑 trở thành Thợ Săn duy nhất');
+      msg=A.name+' xé '+B.name+how+' và trở thành 👑 Thợ Săn duy nhất.'+(H?' '+H.name+' trở thành Con Mồi 🔔.':'');
+    }
   }else{
-    // MỌI lần xé: trừ những người bình thường khác trước, rồi người xé lên hạng nhất (hơn người nhì 10 phút)
+    // MỌI lần xé: trừ những Thợ Săn khác trước, rồi người xé lên hạng nhất (hơn người nhì 10 phút)
     const others=alive().filter(p=>!p.bell&&p.id!==A.id&&p.id!==B.id);
     const top=others.reduce((m,p)=>Math.max(m,rem(p)-REDEEM_PENALTY*MIN),0); // hạng nhất SAU khi bị trừ
     const nb=Math.max(rem(A),top+REDEEM_BONUS*MIN); // đang dẫn xa hơn thì giữ nguyên giờ cũ
     const was=A.bell;
     P(A.id,'bell',false);P(A.id,'base',nb);P(A.id,'ref',running()?now():null);
-    P(A.id,'last','Xé '+B.name+how+(was?' → tháo lục lạc 🔓':'')+' → lên hạng nhất với '+fmt(nb));
+    P(A.id,'last','Xé '+B.name+how+(was?' → trở lại làm Thợ Săn 🔓':'')+' → lên hạng nhất với '+fmt(nb));
     const fell=[];
     for(const o of others){
       const raw=rem(o)-REDEEM_PENALTY*MIN;
-      if(raw<=0){P(o.id,'bell',true);P(o.id,'bellAt',bt());P(o.id,'base',0);P(o.id,'ref',null);P(o.id,'last',A.name+' xé '+B.name+' → bạn bị trừ '+REDEEM_PENALTY+' phút → đeo lục lạc 🔔');fell.push(o.name)}
+      if(raw<=0){P(o.id,'bell',true);P(o.id,'bellAt',bt());P(o.id,'base',0);P(o.id,'ref',null);P(o.id,'last',A.name+' xé '+B.name+' → bạn bị trừ '+REDEEM_PENALTY+' phút → trở thành Con Mồi 🔔');fell.push(o.name)}
       else{P(o.id,'base',raw);P(o.id,'ref',running()?now():null);P(o.id,'last',A.name+' xé '+B.name+' → bạn bị trừ '+REDEEM_PENALTY+' phút')}
     }
-    msg=A.name+' xé '+B.name+how+(was?', tháo lục lạc':'')+' và lên hạng nhất với '+fmt(nb)+'. Mọi người bình thường khác bị trừ '+REDEEM_PENALTY+' phút.'+(fell.length?'\nPhải đeo lục lạc: '+fell.join(', '):'');
+    msg=A.name+' xé '+B.name+how+(was?', trở lại làm Thợ Săn':'')+' và lên hạng nhất với '+fmt(nb)+'. Mọi Thợ Săn khác bị trừ '+REDEEM_PENALTY+' phút.'+(fell.length?'\nTrở thành Con Mồi 🔔: '+fell.join(', '):'');
   }
   multi(u);
   return {ok:msg};
@@ -216,6 +249,7 @@ function doRip(aId,bId){
 function doSell(pid,k,tid){
   const p=players.find(x=>x.id===pid),it=SHOP[k];
   if(!p||!it)return 'Chọn người chơi và vật phẩm.';
+  if(crown()&&(k==='time'||k==='steal'))return 'Đang ở giai đoạn 👑 vương miện: thời gian không còn tác dụng, không bán '+it.n+'.';
   const T=it.target?players.find(x=>x.id===tid):null;
   if(it.target&&(!T||T.out))return it.n+' cần chọn một người chơi làm mục tiêu.';
   if(it.target&&T.id===p.id)return 'Không thể chọn chính mình làm mục tiêu.';
@@ -223,8 +257,8 @@ function doSell(pid,k,tid){
   if(p.item)return p.name+' đã dùng lượt mua (đã mua '+SHOP[p.item].n+').';
   const sold=(game&&game.sold)||{};
   if(sold[k])return it.n+' đã bán cho '+pname(sold[k])+'.';
-  if(it.who==='normal'&&p.bell)return it.n+' chỉ dành cho người bình thường.';
-  if(it.who==='bell'&&!p.bell)return it.n+' chỉ dành cho người đeo lục lạc.';
+  if(it.who==='normal'&&p.bell)return it.n+' chỉ dành cho Thợ Săn.';
+  if(it.who==='bell'&&!p.bell)return it.n+' chỉ dành cho Con Mồi 🔔.';
   const u={},P=(kk,v)=>{u['players/'+pid+'/'+kk]=v};
   P('item',k);P('itemUsed',null);
   P('itemUntil',it.dur?now()+it.dur*MIN:null);
@@ -236,10 +270,10 @@ function doSell(pid,k,tid){
   if(k==='steal'){
     const take=Math.min(5*MIN,rem(T));
     const left=rem(T)-take;
-    if(left<=0){u['players/'+T.id+'/bell']=true;u['players/'+T.id+'/bellAt']=bt();u['players/'+T.id+'/base']=0;u['players/'+T.id+'/ref']=null;u['players/'+T.id+'/last']='Bị '+p.name+' đánh cắp '+fmt(take)+' → đeo lục lạc 🔔'}
+    if(left<=0){u['players/'+T.id+'/bell']=true;u['players/'+T.id+'/bellAt']=bt();u['players/'+T.id+'/base']=0;u['players/'+T.id+'/ref']=null;u['players/'+T.id+'/last']='Bị '+p.name+' đánh cắp '+fmt(take)+' → trở thành Con Mồi 🔔'}
     else{u['players/'+T.id+'/base']=left;u['players/'+T.id+'/ref']=running()?now():null;u['players/'+T.id+'/last']='Bị '+p.name+' đánh cắp '+fmt(take)}
     if(take>0){P('bell',false);P('base',rem(p)+take);P('ref',running()?now():null)}
-    extra=' Lấy được '+fmt(take)+' từ '+T.name+'.'+(take>0&&p.bell?' '+p.name+' được tháo lục lạc.':'')+(left<=0&&take>0?' '+T.name+' phải đeo lục lạc.':'');
+    extra=' Lấy được '+fmt(take)+' từ '+T.name+'.'+(take>0&&p.bell?' '+p.name+' trở lại làm Thợ Săn.':'')+(left<=0&&take>0?' '+T.name+' trở thành Con Mồi 🔔.':'');
   }
   u['game/sold/'+k]=pid;
   multi(u);
@@ -259,8 +293,8 @@ async function init(){
     const mine=players.find(p=>p.id===me);
     if(mine&&!isHost){
       const b=!!mine.bell&&!mine.out;
-      if(myBell===false&&b){vib([800,200,800,200,800]);setTimeout(()=>alert_('🔔 HẾT GIỜ! Bạn phải ĐEO LỤC LẠC vào chân ngay.'),50)}
-      if(myBell===true&&!b&&!mine.out){vib([300,100,300]);setTimeout(()=>alert_('🔓 Bạn đã được tháo lục lạc!'),50)}
+      if(myBell===false&&b){vib([800,200,800,200,800]);setTimeout(()=>alert_('🔔 HẾT GIỜ! Bạn trở thành CON MỒI. Đeo lục lạc vào chân ngay.'),50)}
+      if(myBell===true&&!b&&!mine.out){vib([300,100,300]);setTimeout(()=>alert_('🔓 Bạn đã trở lại làm Thợ Săn! Tháo lục lạc ra.'),50)}
       myBell=b;
       if(myOut===false&&mine.out){vib([1000,300,1000]);setTimeout(()=>alert_('💀 Bạn đã bị loại. '+(mine.last||'')),50)}
       myOut=!!mine.out;
@@ -269,6 +303,7 @@ async function init(){
   db.ref('game').on('value',s=>{
     const prev=game;game=s.val();
     if(gameSeen&&!(prev&&prev.duel)&&game&&game.duel&&me&&alive().some(p=>p.id===me)){vib([400,200,400,200,600])}
+    if(gameSeen&&!(prev&&prev.crown)&&game&&game.crown&&!game.duel){vib([300,150,300]);setTimeout(()=>alert_('👑 CHỈ CÒN 1 THỢ SĂN! Thợ Săn có thời gian vô hạn. Con Mồi xé được nhau sẽ cướp vai Thợ Săn. Hết 90 phút, ai là Thợ Săn thì thắng.'),50)}
     gameSeen=true;render()},e=>console.error(e));
   setInterval(tick,500);
   setInterval(checkUpdate,60000);
@@ -285,7 +320,7 @@ async function checkUpdate(){
 
 const vib=pat=>{try{navigator.vibrate&&navigator.vibrate(pat)}catch(e){}};
 let wasLow=false;
-// Rung báo khi người bình thường còn dưới 5 phút
+// Rung báo khi Thợ Săn còn dưới 5 phút
 function buzzCheck(){
   const mine=players.find(x=>x.id===me);
   if(isHost||!mine||mine.out||mine.bell||!running()||game.over||game.duel){wasLow=false;return}
@@ -297,8 +332,8 @@ function tick(){
   document.querySelectorAll('[data-t]').forEach(el=>{
     const p=players.find(x=>x.id===el.dataset.t);if(!p)return;
     const r=rem(p);
-    el.textContent=p.out?'💀':hideTimes()?'⚔️':p.bell?'🔔':fmt(r);
-    el.classList.toggle('low',r<5*MIN&&!p.out&&!p.bell);
+    el.textContent=p.out?'💀':hideTimes()?'⚔️':p.bell?'🔔':isKing(p)?'∞':fmt(r);
+    el.classList.toggle('low',r<5*MIN&&!p.out&&!p.bell&&!isKing(p));
   });
   document.querySelectorAll('[data-iu]').forEach(el=>{const r=+el.dataset.iu-now();el.textContent=r>0?fmt(r):'hết hạn'});
   const g=$('#gt');if(g)g.textContent=fmt(Math.max(0,TOTAL-gel()));
@@ -306,15 +341,28 @@ function tick(){
   if(!isHost||!game||game.over)return;
   if(game.duel){if(players.length>1&&alive().length<=1)endGame('last');return}
   if(!running())return;
-  for(const p of alive()){if(!p.bell&&rem(p)<=0&&!p.busy){p.busy=1;save(p.id,{bell:true,bellAt:bt(),base:0,ref:null,last:'Hết giờ → đeo lục lạc 🔔'})}}
-  // Không đủ người đeo 🔔 → người bình thường ít giờ nhất phải đeo
+  for(const p of alive()){if(!p.bell&&rem(p)<=0&&!p.busy){p.busy=1;save(p.id,{bell:true,bellAt:bt(),base:0,ref:null,last:'Hết giờ → trở thành Con Mồi 🔔'})}}
+  // 👑 Chỉ còn 1 Thợ Săn (hoặc vừa hết sạch) → bắt đầu giai đoạn vương miện
+  if(!game.crown&&alive().length>2){
+    const hs=alive().filter(p=>!p.bell&&!p.busy);
+    let K=null;
+    if(hs.length===1)K=hs[0];
+    else if(hs.length===0)K=[...alive()].sort((a,b)=>(b.bellAt||0)-(a.bellAt||0))[0]; // Con Mồi trụ lâu nhất
+    if(K){
+      K.busy=1;
+      save(K.id,{bell:false,base:Math.max(MIN,rem(K)),ref:null,last:'👑 Bạn là Thợ Săn duy nhất: thời gian vô hạn'});
+      setGame({crown:true});
+      return;
+    }
+  }
+  // Không đủ Con Mồi 🔔 → Thợ Săn ít giờ nhất trở thành Con Mồi
   const firstOut=Math.min(...players.map(startMs));
-  if(alive().length>2&&gel()>=firstOut){
+  if(!crown()&&alive().length>2&&gel()>=firstOut){
     const bells=alive().filter(p=>p.bell||p.busy).length;
     const need=MIN_BELLS-bells;
     if(need>0){
       alive().filter(p=>!p.bell&&!p.busy).sort((a,b)=>rem(a)-rem(b)).slice(0,need)
-        .forEach(p=>{p.busy=1;save(p.id,{bell:true,bellAt:bt(),base:0,ref:null,last:'Không còn ai đeo lục lạc → bạn ít giờ nhất nên phải đeo 🔔'})});
+        .forEach(p=>{p.busy=1;save(p.id,{bell:true,bellAt:bt(),base:0,ref:null,last:'Không còn Con Mồi nào → bạn ít giờ nhất nên trở thành Con Mồi 🔔'})});
     }
   }
   const n=alive().length;
@@ -326,6 +374,7 @@ function tick(){
 function timeUp(){
   if(duelBusy||(game&&game.duel)||(game&&game.over))return;
   duelBusy=true;
+  if(crown()){const K=alive().find(p=>!p.bell);if(K){endGame('crown',K.id);return}}
   const score=p=>rem(p);
   const al=alive(),sec=p=>Math.floor(score(p)/1000),best=Math.max(...al.map(sec));
   const tied=al.filter(p=>sec(p)===best);
@@ -352,7 +401,7 @@ function banner(){
   let h='';
   if(game&&game.over){
     const w=players.find(p=>p.id===game.winner);
-    const why={last:'là người trụ lại cuối cùng',duel:'thắng trận đối kháng',time:'còn nhiều thời gian nhất khi hết giờ',lastbell:'trụ được lâu nhất trước khi phải đeo chuông'}[game.over]||'';
+    const why={last:'là người trụ lại cuối cùng',duel:'thắng trận đối kháng',time:'còn nhiều thời gian nhất khi hết giờ',crown:'là Thợ Săn khi hết 90 phút',lastbell:'trụ được lâu nhất trước khi phải đeo chuông'}[game.over]||'';
     h+=`<div class="banner b-win">🏆 ${w?esc(w.name):'—'} chiến thắng! (${why})</div>`;
   }else if(final()){
     const al=alive();
@@ -372,9 +421,9 @@ function banner(){
 
 function render(){
   if(!db)return;
-  const st=!game?'Chưa bắt đầu':game.over?'Đã kết thúc':final()?(game.tie?'HOÀ – ĐỐI KHÁNG PHÂN THẮNG BẠI':'ĐỐI KHÁNG 1:1'):running()?'ĐANG CHẠY':'Tạm dừng';
+  const st=!game?'Chưa bắt đầu':game.over?'Đã kết thúc':final()?(game.tie?'HOÀ – ĐỐI KHÁNG PHÂN THẮNG BẠI':'ĐỐI KHÁNG 1:1'):running()?(crown()?'ĐANG CHẠY · 👑 VƯƠNG MIỆN':'ĐANG CHẠY'):'Tạm dừng';
   let h=banner();
-  h+=`<div class="card"><div class="row" style="justify-content:space-between"><div><b>Trạng thái:</b> ${st}</div><div class="mu">Còn sống: <b>${alive().length}</b> · 🔔 <b>${alive().filter(p=>p.bell).length}</b> · Đồng hồ game: <b id="gt">${fmt(Math.max(0,TOTAL-gel()))}</b> / ${fmt(TOTAL)}</div></div>`;
+  h+=`<div class="card"><div class="row" style="justify-content:space-between"><div><b>Trạng thái:</b> ${st}</div><div class="mu">Còn sống: <b>${alive().length}</b> · Con Mồi 🔔 <b>${alive().filter(p=>p.bell).length}</b> · Đồng hồ game: <b id="gt">${fmt(Math.max(0,TOTAL-gel()))}</b> / ${fmt(TOTAL)}</div></div>`;
   if(isHost){
     h+=`<div class="row" style="margin-top:10px">
     ${final()?'':running()?'<button data-a="pause">⏸ Tạm dừng</button>':'<button class="pri" data-a="start">▶ '+(game&&!game.over&&game.base?'Tiếp tục':'Bắt đầu game')+'</button>'}
@@ -399,7 +448,7 @@ function itemChip(p){
   if(it.target&&p.target)s=' → '+esc(pname(p.target))+s;
   return `<span class="tag item">${it.n}${s}</span>`;
 }
-const pstatus=p=>p.out?'<span class="tag">OUT ‼️</span>':p.bell?'<span class="tag item">🔔 Lục lạc</span>':'<span class="tag">🏃 Bình thường</span>';
+const pstatus=p=>p.out?'<span class="tag">OUT ‼️</span>':p.bell?'<span class="tag item">🔔 Con Mồi</span>':'<span class="tag">🏃 Thợ Săn</span>';
 
 function playerRows(host){
   const seeAll=host||!!(players.find(x=>x.id===me)||{}).intel;
@@ -413,7 +462,7 @@ function playerRows(host){
     <div class="mu">🔑 Mật khẩu: ${p.pwText?`<b>${esc(p.pwText)}</b>`:p.pw?'<i>(đặt từ bản cũ, không xem được – hãy đổi lại)</i>':'<i>chưa có</i>'}</div>
     <div class="acts" style="width:100%"><button data-a="pwset" data-id="${p.id}">✏️ ${p.pw?'Đổi':'Đặt'} mật khẩu</button>${p.pw?`<button data-a="pwdel" data-id="${p.id}">✖ Xoá mật khẩu</button>`:''}</div>
     <div class="acts" style="width:100%">
-    ${p.out||p.bell?'':`<button data-a="bell" data-id="${p.id}">🔔 Đeo</button>`}
+    ${p.out||p.bell?'':`<button data-a="bell" data-id="${p.id}">🔔 Thành Con Mồi</button>`}
     ${p.out?'':`<button data-a="out" data-id="${p.id}">Loại</button>`}
     <select data-a="grp" data-id="${p.id}" title="Nhóm thời gian khởi đầu">${GROUPS.map(g=>`<option value="${g}" ${p.start==g?'selected':''}>Nhóm ${g}′</option>`).join('')}</select>
     <button data-a="del" data-id="${p.id}">🗑</button></div>`:''}</div>`}).join('')+'</div>';
@@ -430,7 +479,7 @@ function hostView(){
   const sold=(game&&game.sold)||{};
   return `<div class="card"><h2>🔪 Ghi nhận xé bảng tên</h2>
    <div class="row"><select id="ra"><option value="">Người xé…</option>${opt}</select> <b>xé</b> <select id="rb"><option value="">Người bị xé…</option>${opt}</select><button class="pri" data-a="rip">Xác nhận</button></div>
-   <div class="mu" style="margin-top:6px">${final()?'Đang đối kháng: ai cũng xé được ai.':'Mỗi lần xé: người bị xé bị loại, mọi người bình thường khác bị trừ '+REDEEM_PENALTY+' phút, rồi người xé (tháo lục lạc nếu đang đeo) lên hạng nhất, hơn người nhì '+REDEEM_BONUS+' phút.'}</div>
+   <div class="mu" style="margin-top:6px">${final()?'Đang đối kháng: ai cũng xé được ai.':'Mỗi lần xé: người bị xé bị loại, mọi Thợ Săn khác bị trừ '+REDEEM_PENALTY+' phút, rồi người xé (nếu là Con Mồi thì trở lại làm Thợ Săn) lên hạng nhất, hơn người nhì '+REDEEM_BONUS+' phút.'}</div>
    ${ripMsg?`<div class="msg ${ripOk?'okc':'err'}">${esc(ripMsg)}</div>`:''}</div>
    <div class="card"><h2>🛒 Chợ (vùng an toàn)</h2>
    <div class="row"><select id="sp"><option value="">Người mua…</option>${al.map(p=>`<option value="${p.id}">${p.bell?'🔔 ':''}${esc(p.name)}${p.item?' · đã mua':''}</option>`).join('')}</select>
@@ -451,14 +500,15 @@ function hostView(){
 
 function rulesCard(){
   return `<div class="card"><details><summary>📜 Luật nhanh</summary><div class="mu" style="margin-top:6px;line-height:1.6">
-  • Hết giờ của bạn → đeo 🔔 lục lạc vào chân.<br>
-  • 🏃 Người bình thường chỉ được xé người đeo 🔔, không được xé nhau.<br>
-  • 🔔 Người đeo lục lạc chỉ được xé người đeo 🔔 khác.<br>
-  • Mỗi lần xé được ai → mọi người bình thường khác bị trừ ${REDEEM_PENALTY} phút, rồi người xé (tháo lục lạc nếu đang đeo) lên hạng nhất, hơn người nhì đúng ${REDEEM_BONUS} phút.<br>
+  • Hết giờ của bạn → trở thành 🔔 Con Mồi, đeo lục lạc vào chân.<br>
+  • 🏃 Thợ Săn chỉ được xé Con Mồi 🔔, không được xé nhau.<br>
+  • 🔔 Con Mồi chỉ được xé Con Mồi khác.<br>
+  • Mỗi lần xé được ai → mọi Thợ Săn khác bị trừ ${REDEEM_PENALTY} phút, rồi người xé (nếu là Con Mồi thì trở lại làm Thợ Săn) lên hạng nhất, hơn người nhì đúng ${REDEEM_BONUS} phút.<br>
   • Bị xé là bị loại, và phải giao toàn bộ xu đang giữ cho người xé.<br>
   • Nhặt ví xu, mang ra chợ (vùng an toàn) để mua vật phẩm. Mỗi người chỉ được mua 1 lần, mỗi món chỉ có 1.<br>
-  • Sân luôn có ít nhất ${MIN_BELLS} người đeo 🔔. Nếu không còn ai, người bình thường ít giờ nhất phải đeo ngay.<br>
+  • Sân luôn có ít nhất ${MIN_BELLS} Con Mồi 🔔. Nếu không còn ai, Thợ Săn ít giờ nhất trở thành Con Mồi ngay.<br>
   • Xé được bảng tên → nhập mã ở mặt sau vào ô "Vừa xé được bảng tên?" trên trang của bạn. Giữ lại bảng tên để BTC kiểm tra.<br>
+  • 👑 Khi chỉ còn 1 Thợ Săn: người đó có thời gian vô hạn. Con Mồi xé được ai thì cướp vai Thợ Săn, Thợ Săn cũ thành Con Mồi. Hết 90 phút, ai là Thợ Săn thì thắng.<br>
   • Còn 2 người → đối kháng 1:1, chuông không còn quan trọng.<br>
   • Hết ${TOTAL/MIN} phút → ai còn nhiều thời gian nhất chiến thắng. Nếu bằng giờ → đối kháng để phân thắng bại.<br>
   • Người trụ lại cuối cùng (hoặc nhiều giờ nhất khi hết giờ) chiến thắng.</div></details></div>`;
@@ -473,11 +523,12 @@ function playerView(){
     let note='';
     if(mine.out||(game&&game.over))note='';
     else if(final())note='<div class="banner b-duel">⚔️ ĐỐI KHÁNG: ai cũng xé được ai</div>';
-    else if(mine.bell)note='<div class="banner b-duel">🔔 BẠN ĐANG ĐEO LỤC LẠC<br><span style="font-weight:400;font-size:14px">Ai cũng có thể xé bạn. Bạn chỉ được xé người đeo 🔔 khác. Xé được thì tháo lục lạc!</span></div>';
-    else note='<div class="banner b-ok">🏃 BẠN LÀ NGƯỜI BÌNH THƯỜNG<br><span style="font-weight:400;font-size:14px">Chỉ được xé người đeo 🔔. Không ai được xé bạn khi chưa đeo lục lạc.</span></div>';
+    else if(isKing(mine))note='<div class="banner b-win">👑 BẠN LÀ THỢ SĂN DUY NHẤT<br><span style="font-weight:400;font-size:14px">Thời gian vô hạn. Giữ vai đến hết 90 phút là thắng. Nếu Con Mồi nào xé được người khác, họ sẽ cướp vai của bạn.</span></div>';
+    else if(mine.bell)note='<div class="banner b-duel">🔔 BẠN LÀ CON MỒI<br><span style="font-weight:400;font-size:14px">Ai cũng có thể xé bạn. Bạn chỉ được xé Con Mồi khác. Xé được thì trở lại làm Thợ Săn!</span></div>';
+    else note='<div class="banner b-ok">🏃 BẠN LÀ THỢ SĂN<br><span style="font-weight:400;font-size:14px">Chỉ được xé Con Mồi 🔔. Không ai được xé bạn khi bạn còn là Thợ Săn.</span></div>';
     h+=`<div class="card"><div class="mu" style="text-align:center">${esc(mine.name)} ${mine.out?'· OUT ‼️':''}</div>
      <div class="big ${mine.out?'out':''}" data-t="${mine.id}"></div>
-     ${mine.bell||mine.out?'':'<div class="mu" style="text-align:center">thời gian còn lại trước khi đeo lục lạc</div>'}
+     ${mine.bell||mine.out||isKing(mine)?'':'<div class="mu" style="text-align:center">thời gian còn lại trước khi trở thành Con Mồi</div>'}
      ${note}
      <div style="text-align:center;margin-top:6px">${itemChip(mine)}</div>
      <div class="mu" style="text-align:center;margin-top:6px">${mine.last?esc(mine.last):''}</div>
@@ -558,8 +609,8 @@ document.addEventListener('click',async e=>{
     if(!game||!game.base&&!game.over){
       players.forEach(q=>save(q.id,{base:startMs(q),ref:now(),out:false,bell:false,item:null,itemUntil:null,itemUsed:null,intel:null,target:null,last:''}));
       duelBusy=false;ripMsg='';shopMsg='';
-      setGame({base:0,ref:now(),over:null,winner:null,duel:null,tie:null,sold:null})}
-    else{players.forEach(q=>{if(!q.out&&!q.bell)save(q.id,{base:rem(q),ref:now()})});setGame({ref:now()})}
+      setGame({base:0,ref:now(),over:null,winner:null,duel:null,tie:null,sold:null,crown:null})}
+    else{players.forEach(q=>{if(!q.out&&!q.bell&&!crown())save(q.id,{base:rem(q),ref:now()})});setGame({ref:now()})}
   }
   else if(a==='pause'){players.forEach(q=>{if(q.ref)save(q.id,{base:rem(q),ref:null})});setGame({base:gel(),ref:null})}
   else if(a==='reset'){
@@ -570,7 +621,7 @@ document.addEventListener('click',async e=>{
     await gdoc().set({base:0,ref:null,over:null,winner:null});
   }
   else if(a==='adj'&&p){adjust(p,+b.dataset.d)}
-  else if(a==='bell'&&p){save(id,{bell:true,bellAt:bt(),base:0,ref:null,last:'BTC cho đeo lục lạc 🔔'})}
+  else if(a==='bell'&&p){if(isKing(p)){window.alert('Đang ở giai đoạn vương miện: phải luôn có 1 Thợ Săn.');return}save(id,{bell:true,bellAt:bt(),base:0,ref:null,last:'BTC cho trở thành Con Mồi 🔔'})}
   else if(a==='duelwin'&&p){endGame('duel',id)}
   else if(a==='out'&&p){save(id,{out:true,base:0,ref:null,last:'BTC loại'})}
   else if(a==='del'&&p){pdoc(id).delete()}
